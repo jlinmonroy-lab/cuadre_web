@@ -20,6 +20,7 @@ from pydantic import BaseModel  # noqa: E402
 
 from cuadre_contracts.chat import ChatRequest, ChatStreamFrame  # noqa: E402
 from cuadre_contracts.extract import AgentError, ExtractedInvoice, ExtractRequest, ExtractResponse  # noqa: E402
+from cuadre_contracts.knowledge import KnowledgeAck, KnowledgeSnapshot  # noqa: E402
 from cuadre_contracts.mcp_tools import TOOLS, ToolError  # noqa: E402
 
 DIALECT = "https://json-schema.org/draft/2020-12/schema"
@@ -34,6 +35,8 @@ SCHEMAS: tuple[tuple[str, type[BaseModel], str], ...] = (
     ("agents-api/v1/schemas/agent_error.schema.json", AgentError, "serialization"),
     ("agents-api/v1/schemas/chat_request.schema.json", ChatRequest, "validation"),
     ("agents-api/v1/schemas/chat_stream_frame.schema.json", ChatStreamFrame, "serialization"),
+    ("agents-api/v1/schemas/knowledge_request.schema.json", KnowledgeSnapshot, "validation"),
+    ("agents-api/v1/schemas/knowledge_response.schema.json", KnowledgeAck, "serialization"),
 )
 
 

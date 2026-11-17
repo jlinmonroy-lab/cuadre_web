@@ -1,4 +1,5 @@
-"""Cliente HTTP del servicio de agentes (ADR-0012): `POST {AGENTS_BASE_URL}/v1/extract` (C1, SPEC-W-002 §5.4) y `POST {AGENTS_BASE_URL}/v1/chat` (C2, SPEC-W-004).
+"""Cliente HTTP del servicio de agentes (ADR-0012): `POST {AGENTS_BASE_URL}/v1/extract` (C1, SPEC-W-002 §5.4), `POST {AGENTS_BASE_URL}/v1/chat` (C2, SPEC-W-004)
+y `PUT {AGENTS_BASE_URL}/v1/knowledge` (C4, SPEC-W-015).
 
 Solo lleva la clave del servicio de agentes (y, en el chat con herramientas, el token MCP derivado de la persona, ADR-0013). Nunca la service key
 de Supabase ni el JWT de la persona (un test lo comprueba mirando lo que recibe el servidor, y otro que este paquete no puede importarlos). La
@@ -21,6 +22,7 @@ from pydantic import ValidationError
 
 from cuadre.agents.client import check_user_token
 from cuadre.agents.errors import AgentsError, FailureCode, error_from_agent
+from cuadre.agents.knowledge import check_ack
 from cuadre.agents.sse import (
     MAX_EVENT_BYTES,
     MAX_LINE_BYTES,
@@ -30,7 +32,14 @@ from cuadre.agents.sse import (
     decode_frame,
     is_terminal,
 )
-from cuadre_contracts import ChatRequest, ChatStreamFrame, ExtractRequest, ExtractResponse
+from cuadre_contracts import (
+    ChatRequest,
+    ChatStreamFrame,
+    ExtractRequest,
+    ExtractResponse,
+    KnowledgeAck,
+    KnowledgeSnapshot,
+)
 from cuadre_contracts.extract import AgentError
 
 logger = logging.getLogger("cuadre.agents")
@@ -38,6 +47,9 @@ logger = logging.getLogger("cuadre.agents")
 CONTRACT_VERSION = "1"
 EXTRACT_PATH = "/v1/extract"
 CHAT_PATH = "/v1/chat"
+KNOWLEDGE_PATH = "/v1/knowledge"
+EXTRACT_EVENT = "agents_extract"  # nombre del registro de cada intercambio; `<nombre>_retry` para el reintento
+KNOWLEDGE_EVENT = "agents_knowledge"
 DEFAULT_TIMEOUT_MS = 45_000
 MAX_RESPONSE_BYTES = 1_048_576  # una lectura son unos pocos KB; más de 1 MiB no es una lectura
 RETRY_PAUSE_MS = 500  # pausa ante un error de conexión o un 502 sin `Retry-After`
@@ -141,6 +153,7 @@ class HttpAgentsClient:
     ) -> None:
         self._endpoint = base_url.rstrip("/") + EXTRACT_PATH
         self._chat_endpoint = base_url.rstrip("/") + CHAT_PATH
+        self._knowledge_endpoint = base_url.rstrip("/") + KNOWLEDGE_PATH
         self._api_key = api_key
         self._timeout_ms = timeout_ms
         self._sleep = sleep
@@ -154,42 +167,87 @@ class HttpAgentsClient:
 
     def extract_invoice(self, request: ExtractRequest, *, request_id: str) -> ExtractResponse:
         body = request.model_dump_json().encode()
+        reply, attempt, started = self._exchange("POST", self._endpoint, body, request_id, EXTRACT_EVENT)
+        return self._parse(reply, request_id, attempt, started)
+
+    def sync_knowledge(self, snapshot: KnowledgeSnapshot, *, request_id: str) -> KnowledgeAck:
+        """C4 (SPEC-W-015): `PUT /v1/knowledge`. El `PUT` es idempotente por `revision`, así que el reintento de red es seguro.
+
+        Nada del texto, los títulos ni las URLs de los documentos llega a un registro: solo códigos, cifras y el identificador de la petición.
+        """
+        body = snapshot.model_dump_json().encode()
+        reply, attempt, started = self._exchange("PUT", self._knowledge_endpoint, body, request_id, KNOWLEDGE_EVENT)
+        try:
+            ack = KnowledgeAck.model_validate_json(reply.payload, strict=True)
+            check_ack(snapshot, ack)
+        except ValidationError:
+            raise self._failed(
+                request_id, attempt, started, FailureCode.invalid_response, None, status=200, event=KNOWLEDGE_EVENT
+            ) from None
+        except AgentsError as incoherent:  # la revisión o el número de documentos no son los enviados
+            raise self._failed(
+                request_id, attempt, started, incoherent.code, incoherent, event=KNOWLEDGE_EVENT
+            ) from None
+        logger.info(
+            KNOWLEDGE_EVENT,
+            extra={
+                "request_id": request_id,
+                "attempt": attempt,
+                "status": 200,
+                "outcome": "ok",
+                "revision": ack.revision,
+                "documents": ack.documents,
+                "duration_ms": (self._clock_ns() - started) // 1_000_000,
+            },
+        )
+        return ack
+
+    # --- Una petición con su único reintento (C1 y C4) -------------------------------------------------------------------
+
+    def _exchange(
+        self, method: str, endpoint: str, body: bytes, request_id: str, event: str
+    ) -> tuple[_Reply, int, int]:
+        """Envía y devuelve la respuesta 200 (con el intento y el instante de inicio) o lanza `AgentsError`. Un solo reintento, dentro del presupuesto."""
         started = self._clock_ns()
         deadline = started + self._timeout_ms * 1_000_000
         attempt = 0
         while True:
             attempt += 1
             try:
-                reply = self._post(body, request_id, deadline)
+                reply = self._post(method, endpoint, body, request_id, deadline)
             except _DeadlineExceeded:
-                raise self._failed(request_id, attempt, started, FailureCode.timeout, None) from None
+                raise self._failed(request_id, attempt, started, FailureCode.timeout, None, event=event) from None
             except httpx.TimeoutException:
-                raise self._failed(request_id, attempt, started, FailureCode.timeout, None) from None
+                raise self._failed(request_id, attempt, started, FailureCode.timeout, None, event=event) from None
             except _ConnectionFailed:
                 if attempt == 1 and self._can_retry(deadline, RETRY_PAUSE_MS):
-                    self._retrying(request_id, attempt, None, RETRY_PAUSE_MS)
+                    self._retrying(request_id, attempt, None, RETRY_PAUSE_MS, event)
                     continue
-                raise self._failed(request_id, attempt, started, FailureCode.agents_unavailable, None) from None
+                raise self._failed(
+                    request_id, attempt, started, FailureCode.agents_unavailable, None, event=event
+                ) from None
             except httpx.TransportError:
-                raise self._failed(request_id, attempt, started, FailureCode.agents_unavailable, None) from None
+                raise self._failed(
+                    request_id, attempt, started, FailureCode.agents_unavailable, None, event=event
+                ) from None
 
             if reply.status == 200:
-                return self._parse(reply, request_id, attempt, started)
+                return reply, attempt, started
 
             pause = _retry_pause_ms(reply.status, reply.retry_after_ms)
             if attempt == 1 and pause is not None and self._can_retry(deadline, pause):
-                self._retrying(request_id, attempt, reply.status, pause)
+                self._retrying(request_id, attempt, reply.status, pause, event)
                 continue
 
             error = error_from_agent(reply.status, self._parse_error(reply.payload))
             if reply.status == 401:
                 # Credencial rechazada: es un error de configuración nuestro, no del documento. La persona verá el mensaje genérico.
                 logger.error("agents_auth_rejected", extra={"request_id": request_id, "status": 401})
-            raise self._failed(request_id, attempt, started, error.code, error)
+            raise self._failed(request_id, attempt, started, error.code, error, event=event)
 
     # --- Una petición HTTP -----------------------------------------------------------------------------------------------
 
-    def _post(self, body: bytes, request_id: str, deadline: int) -> _Reply:
+    def _post(self, method: str, endpoint: str, body: bytes, request_id: str, deadline: int) -> _Reply:
         remaining_ms = (deadline - self._clock_ns()) // 1_000_000
         if remaining_ms <= 0:
             raise _DeadlineExceeded
@@ -209,7 +267,7 @@ class HttpAgentsClient:
             limits=httpx.Limits(max_keepalive_connections=0),
         )
         try:
-            with client, client.stream("POST", self._endpoint, content=body, headers=headers) as response:
+            with client, client.stream(method, endpoint, content=body, headers=headers) as response:
                 payload = bytearray()
                 for chunk in response.iter_bytes():
                     payload += chunk
@@ -228,9 +286,9 @@ class HttpAgentsClient:
     def _can_retry(self, deadline: int, pause_ms: int) -> bool:
         return (deadline - self._clock_ns()) // 1_000_000 - pause_ms >= MIN_RETRY_BUDGET_MS
 
-    def _retrying(self, request_id: str, attempt: int, status: int | None, pause_ms: int) -> None:
+    def _retrying(self, request_id: str, attempt: int, status: int | None, pause_ms: int, event: str) -> None:
         logger.warning(
-            "agents_extract_retry",
+            f"{event}_retry",
             extra={"request_id": request_id, "attempt": attempt, "status": status, "pause_ms": pause_ms},
         )
         self._sleep(pause_ms)
@@ -245,7 +303,7 @@ class HttpAgentsClient:
             # `from None` y sin registrar el texto: un ValidationError incluye los datos recibidos.
             raise self._failed(request_id, attempt, started, FailureCode.invalid_response, None, status=200) from None
         logger.info(
-            "agents_extract",
+            EXTRACT_EVENT,
             extra={
                 "request_id": request_id,
                 "attempt": attempt,
@@ -273,11 +331,12 @@ class HttpAgentsClient:
         error: AgentsError | None,
         *,
         status: int | None = None,
+        event: str = EXTRACT_EVENT,
     ) -> AgentsError:
         """Registra el fallo (sin datos del documento ni del agente) y devuelve el error que hay que lanzar."""
         result = error or AgentsError(code, http_status=status)
         logger.warning(
-            "agents_extract",
+            event,
             extra={
                 "request_id": request_id,
                 "attempt": attempt,

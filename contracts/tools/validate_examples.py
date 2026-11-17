@@ -9,6 +9,8 @@ Comprueba:
   3. Cada salida de ejemplo cuadra al céntimo consigo misma (totales, ámbitos, casillas del 303 y del 130).
   4. Cada herramienta MCP tiene su ejemplo y viceversa.
   5. openapi.yaml: versión, operationId únicos y referencias que resuelven.
+  6. C4 (base de conocimiento): cada respuesta repite la revisión y el número de documentos de su petición,
+     hay una instantánea vacía y las reglas que el esquema no expresa (ids únicos, `official` completo).
 """
 
 import json
@@ -24,6 +26,7 @@ sys.path.insert(0, str(CONTRACTS / "python"))
 
 from cuadre_contracts.chat import ChatRequest, ChatStreamFrame  # noqa: E402
 from cuadre_contracts.extract import AgentError, ExtractRequest, ExtractResponse  # noqa: E402
+from cuadre_contracts.knowledge import KnowledgeAck, KnowledgeSnapshot  # noqa: E402
 from cuadre_contracts.mcp_tools import TOOLS  # noqa: E402
 
 SCHEMAS_DIR = CONTRACTS / "agents-api" / "v1" / "schemas"
@@ -120,6 +123,67 @@ def check_chat() -> None:
     token = [p for p in parameters if p.get("name") == "X-User-Token"]
     if len(token) != 1 or token[0].get("required") is not False:
         fail("openapi.yaml: `X-User-Token` debe existir y no ser obligatorio siempre (solo con `mcp_url`)")
+
+
+def check_knowledge() -> None:
+    """C4 (SPEC-W-015): petición y respuesta de cada caso van emparejadas y coherentes, y se cumplen las reglas que el esquema no expresa."""
+    folder = EXAMPLES / "knowledge"
+    requests: dict[str, dict] = {}
+    responses: dict[str, dict] = {}
+    errors: list[str] = []
+    for path in sorted(folder.iterdir()):
+        label = f"examples/knowledge/{path.name}"
+        data = load_json(path)
+        if path.name.endswith(".request.json"):
+            check_both("knowledge_request.schema.json", KnowledgeSnapshot, data, label)
+            requests[path.name.removesuffix(".request.json")] = data
+        elif path.name.endswith(".response.json"):
+            check_both("knowledge_response.schema.json", KnowledgeAck, data, label)
+            responses[path.name.removesuffix(".response.json")] = data
+        elif path.name.endswith(".error.json"):
+            check_both("agent_error.schema.json", AgentError, data, label)
+            errors.append(path.name)
+        else:
+            fail(f"{label}: nombre sin sufijo .request/.response/.error")
+
+    for name, request in requests.items():
+        label = f"examples/knowledge/{name}.request.json"
+        response = responses.get(name)
+        if response is None:
+            fail(f"{label}: no tiene su {name}.response.json")
+        elif response["revision"] != request["revision"] or response["documents"] != len(request["documents"]):
+            fail(f"{label}: la respuesta debe repetir la revisión y el número de documentos de la petición")
+        ids = [doc["id"] for doc in request["documents"]]
+        if len(ids) != len(set(ids)):
+            fail(f"{label}: los id de los documentos no pueden repetirse")
+        for doc in request["documents"]:
+            if doc["kind"] == "official":
+                if not (
+                    doc.get("publisher") and str(doc.get("url", "")).startswith("https://") and doc.get("valid_as_of")
+                ):
+                    fail(f"{label}: un documento `official` lleva organismo, URL https y vigencia")
+            elif doc.get("publisher") or doc.get("url"):
+                fail(f"{label}: un documento `app_help` no lleva organismo ni URL")
+    for name in responses:
+        if name not in requests:
+            fail(f"examples/knowledge/{name}.response.json: no tiene su {name}.request.json")
+    if not any(not request["documents"] for request in requests.values()):
+        fail("examples/knowledge: falta una instantánea vacía (reemplazo total que vacía la base de conocimiento)")
+    if not any(len(request["documents"]) >= 2 for request in requests.values()):
+        fail("examples/knowledge: falta una instantánea con documentos de los dos tipos")
+    for needed in ("invalid_snapshot.error.json", "stale_revision.error.json"):
+        if needed not in errors:
+            fail(f"examples/knowledge: falta {needed}")
+
+    # El OpenAPI declara la operación y la regla de la revisión atrasada (409).
+    doc = yaml.safe_load((CONTRACTS / "agents-api" / "v1" / "openapi.yaml").read_text(encoding="utf-8"))
+    put = doc["paths"].get("/v1/knowledge", {}).get("put")
+    if put is None or put.get("operationId") != "sync_knowledge":
+        fail("openapi.yaml: falta `PUT /v1/knowledge` con `operationId: sync_knowledge`")
+    else:
+        for status in ("200", "400", "401", "409"):
+            if status not in put.get("responses", {}):
+                fail(f"openapi.yaml: `PUT /v1/knowledge` debe declarar la respuesta {status}")
 
 
 def sum_items(items: list[dict], key: str) -> int:
@@ -292,6 +356,7 @@ def main() -> int:
     sys.stderr.reconfigure(encoding="utf-8")
     check_extract()
     check_chat()
+    check_knowledge()
     check_mcp()
     check_openapi()
     if problems:

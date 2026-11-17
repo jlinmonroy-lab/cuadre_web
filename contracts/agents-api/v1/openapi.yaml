@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Cuadre · API del servicio de agentes (cuadre-agents)
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Contrato que **cuadre-agents implementa** y **cuadre-web consume**. La fuente de verdad son los modelos
     Pydantic de `contracts/python/cuadre_contracts`; los esquemas de `schemas/` se generan de ellos con
@@ -16,6 +16,7 @@ info:
       Un cambio incompatible crea `/v2` y un directorio `v2/`. La web envía `X-Cuadre-Contract-Version: 1`.
     * **Autenticación de servicio.** `Authorization: Bearer <AGENTS_API_KEY>`. Nunca se envía la service key de Supabase.
     * **Privacidad (NFR-11).** Ni las URLs firmadas ni el contenido de los documentos, ni IBAN, se escriben en trazas.
+      Tampoco el texto, los títulos ni las URLs de la base de conocimiento (C4).
 servers:
   - url: "{agents_base_url}"
     variables:
@@ -29,6 +30,8 @@ tags:
     description: Contrato 1 · lectura de facturas de compra
   - name: chat
     description: Contrato 2 · chatbot
+  - name: knowledge
+    description: Contrato 4 · base de conocimiento del chatbot
 paths:
   /v1/health:
     get:
@@ -45,7 +48,7 @@ paths:
                 required: [status, contract_version]
                 properties:
                   status: { type: string, const: ok }
-                  contract_version: { type: string, examples: ["1.1.0"] }
+                  contract_version: { type: string, examples: ["1.2.0"] }
   /v1/extract:
     post:
       operationId: extract_invoice
@@ -132,6 +135,48 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
+  /v1/knowledge:
+    put:
+      operationId: sync_knowledge
+      tags: [knowledge]
+      summary: Sustituye la base de conocimiento del chatbot por la instantánea publicada en la web
+      description: |
+        El administrador de cuadre-web publica y retira documentos (ayuda de la app y fuentes oficiales). Tras cada
+        cambio, la web envía **todos los documentos publicados**; el agente los indexa y los usa para responder y citar.
+
+        * **Reemplazo total.** Lo que el agente tuviera antes se descarta. Una instantánea con `documents: []` vacía la
+          base de conocimiento.
+        * **Idempotente por `revision`.** Repetir la misma revisión no cambia nada. La web puede reintentar.
+        * **Revisión atrasada.** Si llega una `revision` **menor** que la ya aplicada, el agente **no la aplica** y
+          responde `409` con un `AgentError` (`invalid_request`): otra sincronización más reciente la ha superado.
+        * **Respuesta.** `{revision, documents}` con la revisión aplicada y el número de documentos que tiene ahora. La
+          web exige que coincidan con lo enviado y trata cualquier otra cosa como una respuesta no válida.
+        * **Documentos.** Los `id` no se repiten. Un `official` lleva `publisher`, `url` (https) y `valid_as_of`; un
+          `app_help` no lleva `publisher` ni `url`. `valid_as_of` es la fecha que se cita en C2. El texto es plano.
+        * **Tope.** Como mucho 200 documentos y 50.000 caracteres de texto cada uno.
+        * **Privacidad.** Ni el texto, ni los títulos, ni las URLs se escriben en trazas. No lleva `X-User-Token`.
+      parameters:
+        - $ref: "#/components/parameters/ContractVersion"
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./schemas/knowledge_request.schema.json"
+      responses:
+        "200":
+          description: Instantánea aplicada.
+          content:
+            application/json:
+              schema:
+                $ref: "./schemas/knowledge_response.schema.json"
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     serviceKey:

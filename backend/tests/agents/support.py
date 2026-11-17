@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from cuadre.config import Settings
-from cuadre_contracts import ChatRequest, ChatStreamFrame, ExtractRequest, ExtractResponse
+from cuadre_contracts import ChatRequest, ChatStreamFrame, ExtractRequest, ExtractResponse, KnowledgeSnapshot
 from tests.rules.paths import REPO
 
 EXAMPLES = REPO / "contracts" / "examples" / "extract"
@@ -18,6 +18,7 @@ SCHEMAS = REPO / "contracts" / "agents-api" / "v1" / "schemas"
 RESPONSE_NAMES = sorted(p.name.removesuffix(".response.json") for p in EXAMPLES.glob("*.response.json"))
 CHAT_EXAMPLES = REPO / "contracts" / "examples" / "chat"
 CHAT_NAMES = sorted(p.stem for p in CHAT_EXAMPLES.glob("*.sse"))
+KNOWLEDGE_EXAMPLES = REPO / "contracts" / "examples" / "knowledge"
 API_KEY = "test-agents-key-0123456789"
 
 
@@ -50,6 +51,16 @@ def chat_bytes(name: str) -> bytes:
 def chat_request(name: str = "chat_no_tools") -> ChatRequest:
     """Una petición de ejemplo de C2: `chat_no_tools` (sin herramientas, `mcp_url: null`) o `chat` (con herramientas)."""
     return ChatRequest.model_validate_json((CHAT_EXAMPLES / f"{name}.request.json").read_bytes())
+
+
+def knowledge_json(name: str) -> dict[str, Any]:
+    """Un ejemplo de C4 de `contracts/examples/knowledge/` (`snapshot.request.json`, `snapshot.response.json`, …)."""
+    data: dict[str, Any] = json.loads((KNOWLEDGE_EXAMPLES / name).read_text(encoding="utf-8"))
+    return data
+
+
+def knowledge_snapshot(name: str = "snapshot") -> KnowledgeSnapshot:
+    return KnowledgeSnapshot.model_validate_json((KNOWLEDGE_EXAMPLES / f"{name}.request.json").read_bytes())
 
 
 def with_extraction(name: str, **changes: Any) -> dict[str, Any]:

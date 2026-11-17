@@ -21,3 +21,4 @@ descartadas, consecuencias. Un ADR aceptado no se edita: se sustituye por otro q
 | [0014](0014-despliegue-ue.md) | Despliegue 100 % en la UE | Propuesto |
 | [0015](0015-psycopg-sincrono.md) | psycopg síncrono con pool de conexiones | Aceptado |
 | [0016](0016-backend-en-vercel.md) | Backend FastAPI desplegado en Vercel Functions (región UE) | Aceptado (a comprobar en un despliegue) |
+| [0017](0017-sincronizacion-base-conocimiento.md) | Sincronización de la base de conocimiento con el agente (contrato C4) | Aceptado |

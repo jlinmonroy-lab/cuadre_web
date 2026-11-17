@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "x-contract-version": "1.2.0",
+  "properties": {
+    "revision": {
+      "description": "La revisión aplicada: debe ser la enviada.",
+      "minimum": 0,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "documents": {
+      "description": "Cuántos documentos tiene ahora el agente: debe ser los enviados.",
+      "minimum": 0,
+      "title": "Documents",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "revision",
+    "documents"
+  ],
+  "title": "KnowledgeAck",
+  "type": "object"
+}

@@ -2,6 +2,7 @@
 
 from .chat import ChatRequest, ChatStreamFrame
 from .extract import AgentError, ExtractedInvoice, ExtractRequest, ExtractResponse
+from .knowledge import KnowledgeAck, KnowledgeDocument, KnowledgeKind, KnowledgeSnapshot
 from .mcp_tools import TOOLS, ToolError
 
 __all__ = [
@@ -12,5 +13,9 @@ __all__ = [
     "ExtractRequest",
     "ExtractResponse",
     "ExtractedInvoice",
+    "KnowledgeAck",
+    "KnowledgeDocument",
+    "KnowledgeKind",
+    "KnowledgeSnapshot",
     "ToolError",
 ]

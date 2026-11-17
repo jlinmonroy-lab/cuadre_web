@@ -1,0 +1,5 @@
+{
+  "code": "invalid_request",
+  "message": "La instantánea no es válida: el documento a4000000-0000-4000-8000-000000000001 repite su identificador.",
+  "trace_id": "trc_synthetic_0101"
+}

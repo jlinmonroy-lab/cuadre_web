@@ -31,6 +31,12 @@ Sirven para tres cosas:
 | `chat/abstention_out_of_scope.sse` | C2 | Fuera de alcance: abstención sin derivación (`referral: null`) |
 | `chat/answer_length.sse` | C2 | Respuesta cortada por longitud (`finish_reason: length`) |
 | `chat/error_tool.sse` | C2 + C3 | Falla una herramienta: `tool_call` fallido y `error` con `tool_error` |
+| `knowledge/snapshot.request.json` | C4 · petición | Instantánea con una fuente oficial (`official`, versión 2) y una ayuda de la app (`app_help`) |
+| `knowledge/snapshot.response.json` | C4 | El agente repite la revisión y el número de documentos |
+| `knowledge/snapshot_empty.request.json` | C4 · petición | Reemplazo total que vacía la base de conocimiento |
+| `knowledge/snapshot_empty.response.json` | C4 | Revisión 8 con 0 documentos |
+| `knowledge/invalid_snapshot.error.json` | C4 · error | 400 `invalid_request`: instantánea no válida |
+| `knowledge/stale_revision.error.json` | C4 · error | 409 `invalid_request`: llega una revisión menor que la aplicada |
 | `mcp/*.example.json` | C3 | Una entrada y salida por herramienta (`{tool, input, output}`) |
 
 Los datos de `mcp/` son dos ejercicios sintéticos independientes: `buscar_facturas`, `resumen_mes` y

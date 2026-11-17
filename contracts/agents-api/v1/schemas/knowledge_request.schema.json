@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "x-contract-version": "1.2.0",
+  "$defs": {
+    "KnowledgeDocument": {
+      "properties": {
+        "id": {
+          "description": "Identifica el documento a lo largo de sus versiones (el `document_key` de la web).",
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "version": {
+          "description": "Versión publicada de ese documento.",
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/KnowledgeKind",
+          "description": "`app_help`: ayuda de la app (sin organismo ni URL). `official`: fuente oficial (AEAT, BOE u otro)."
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "publisher": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Organismo emisor. Solo en `official`.",
+          "title": "Publisher"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "format": "uri",
+              "maxLength": 2083,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Enlace https a la fuente (hasta 500 caracteres). Solo en `official`.",
+          "title": "Url"
+        },
+        "valid_as_of": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fecha de vigencia del documento. Es la que se cita como `valid_as_of` en C2.",
+          "title": "Valid As Of"
+        },
+        "body": {
+          "description": "Texto plano. Nunca HTML ni Markdown.",
+          "maxLength": 50000,
+          "minLength": 1,
+          "title": "Body",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "kind",
+        "title",
+        "body"
+      ],
+      "title": "KnowledgeDocument",
+      "type": "object"
+    },
+    "KnowledgeKind": {
+      "enum": [
+        "app_help",
+        "official"
+      ],
+      "title": "KnowledgeKind",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "revision": {
+      "description": "Revisión de la base de conocimiento de la web. Crece en cada cambio.",
+      "minimum": 0,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "documents": {
+      "description": "Todos los documentos publicados; reemplaza lo que el agente tuviera.",
+      "items": {
+        "$ref": "#/$defs/KnowledgeDocument"
+      },
+      "maxItems": 200,
+      "title": "Documents",
+      "type": "array"
+    }
+  },
+  "required": [
+    "revision",
+    "documents"
+  ],
+  "title": "KnowledgeSnapshot",
+  "type": "object"
+}

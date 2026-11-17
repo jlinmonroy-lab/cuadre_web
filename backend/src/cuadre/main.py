@@ -10,6 +10,7 @@ from starlette.middleware.cors import CORSMiddleware
 from cuadre import __version__
 from cuadre.agents import get_agents_client
 from cuadre.api import (
+    routes_admin,
     routes_chat,
     routes_clients,
     routes_documents,
@@ -109,6 +110,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_tax.router)
     app.include_router(routes_monthly.router)
     app.include_router(routes_report.router)
+    app.include_router(routes_admin.router)
     app.include_router(routes_gestor.router)
     app.include_router(routes_gestor_reads.router)
     app.include_router(routes_internal.router)

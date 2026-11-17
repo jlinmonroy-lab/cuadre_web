@@ -1,0 +1,327 @@
+---
+tipo: spec
+id: SPEC-W-015
+titulo: Administración: cuentas, roles y base de conocimiento del chatbot
+estado: en-progreso
+prioridad: must
+riesgo: bajo
+historias: []
+requisitos: [RF-019]
+nfr: [NFR-06, NFR-07]
+restricciones: [RES-05, RES-06, RES-07]
+adr: [0003, 0005, 0006, 0012, 0015, 0016, 0017]
+depende_de: [SPEC-W-001, SPEC-W-004]
+bloquea: []
+fecha: 2026-11-17
+---
+
+# SPEC-W-015 · Administración: cuentas, roles y base de conocimiento del chatbot
+
+> El administrador **lista las cuentas, cambia roles y suspende o reactiva** (sobre las funciones `app.admin_set_*` de W-001, con una protección nueva contra quedarse sin administradores) y **mantiene la base de conocimiento (KB) del chatbot**: documentos de ayuda de la app y fuentes oficiales, versionados, que se publican y se envían al agente por un contrato nuevo (C4, versión 1.2). El administrador sigue sin ver ningún dato financiero (D3).
+
+## 1. Contexto
+
+**Situación de partida.**
+- `app.admin_set_role(p_target, p_role)` y `app.admin_set_status(p_target, p_status)` existen (W-001): comprueban `private.is_admin()` (`42501`), rechazan modificarse a uno mismo (`cannot_modify_self`), bloquean la fila (`target_not_found`) y escriben `activity_log` con categoría `account` en la misma transacción.
+- `profiles_select` deja al administrador leer todas las filas (id, correo, `display_name`, rol, estado, alta) y `activity_log_select_admin` le deja leer la categoría `account`. No hay política suya sobre ninguna tabla financiera ni sobre `chat_*`.
+- `/admin` es una portada con «Cuentas» y «Base de conocimiento» en «Próximamente»; el menú del administrador tiene «Cuentas» desactivada.
+- `cuadre.agents` tiene `AgentsClient` con `FakeAgentsClient` y `HttpAgentsClient` (C1, C2). El contrato está en 1.1.0 y `contracts/CHANGELOG.md` deja la KB «pendiente para 1.2».
+
+**Qué falta.** Ninguna ruta `/api/admin*`, ni paquete `cuadre.admin`, ni tabla de KB, ni contrato de KB, ni pantallas. Tampoco existe una pantalla del administrador en `docs/cuadre-interfaz.html`: solo se reutilizan sus tokens y clases, y el patrón visual sale de las pantallas del gestor (`/cartera`, `/gestor`).
+
+**Decisiones de la persona (2026-11-17).** (1) Alcance: cuentas **y** KB completa con contrato 1.2. (2) Cada documento guarda metadatos **y texto**. (3) El gestor se da de alta **solo por promoción**: la persona se registra como `usuario` y el administrador la promueve (D1); no hay creación de cuentas en Auth. (4) **Protección de último administrador en la base**.
+
+**Decisiones vigentes** (no se reabren): ADR-0005 (rol de la base, no del JWT; el administrador no se modifica a sí mismo; cambios sensibles por funciones que escriben `activity_log`); ADR-0012 (la web no llama a modelos: la KB llega al agente por contrato HTTP y su respuesta es dato no confiable); ADR-0016 (sin trabajo tras la respuesta); CONF-003 abierto (esta spec no fija texto legal); DEP-03 (el corpus real lo aportan Jorge y después el administrador).
+
+**Matiz sobre «último administrador».** Con la regla actual, quien llama es siempre un administrador activo distinto del objetivo, así que **un solo cambio no puede dejar cero administradores**. Lo que sí puede es una **carrera**: A degrada a B mientras B degrada a A; cada uno comprueba su propio rol antes de que el otro confirme y ambos terminan. La protección es, por tanto, un cerrojo y una segunda comprobación dentro de la función. **Corrección del hito 2 (2026-11-17):** con ese cerrojo, el que pierde la carrera ya no es administrador cuando entra y recibe `42501` (`403 forbidden`), no `last_admin`; `last_admin` (`private.ensure_admin_remains`) queda como **invariante defensivo** que hoy no se alcanza por ninguna ruta (no hay autogestión) y que se prueba directamente, por si una spec futura permite la autogestión.
+
+**Decisiones que propone esta spec** (la persona las confirma o corrige antes del hito 2):
+
+| ID | Decisión | Alternativa y coste |
+|---|---|---|
+| D-01 | **Listado de cuentas** por `SELECT` bajo RLS desde `cuadre.admin.repository` (sin función nueva): filtros `role` y `status`, búsqueda por correo (`ilike`, entrada escapada), orden `created_at desc, id desc`, cursor `(created_at, id)` y 50 por página. Solo `id, email, display_name, role, status, created_at` | Función `app.list_accounts`: otro punto SQL que mantener, sin ganancia de seguridad (la RLS ya acota) |
+| D-02 | Rutas bajo `/api/admin/…`, solo rol `admin` (`require_role_detached`). La API admite los tres roles; la interfaz pide confirmación en dos pasos (patrón `RevokeAccess`) | |
+| D-03 | **Último administrador**: `app.admin_set_role` y `app.admin_set_status` toman `pg_advisory_xact_lock` de una clave fija y **vuelven a comprobar** que quien llama sigue siendo administrador activo (si no, `42501`); tras el cambio, `private.ensure_admin_remains()` exige al menos un administrador activo y, si no, aborta con `last_admin`. Ante dos administradores que se degradan a la vez gana el primero en confirmar y el otro recibe `42501` | Solo `FOR UPDATE` del objetivo: no cubre a dos administradores que se degradan entre sí |
+| D-04 | **KB versionada.** Un documento es un `document_key` con versiones numeradas. Estados `draft → published → retired`. Un borrador se edita y se descarta; **un publicado no se edita**: «Nueva versión» copia el último publicado o retirado en un borrador, y publicarlo retira el anterior en la misma transacción. Como mucho un borrador y un publicado por `document_key` | Editar en el sitio: pierde qué se citó en cada fecha |
+| D-05 | **Tipos de documento**: `app_help` (ayuda de la app: sin URL) y `official` (AEAT, BOE u otro organismo: exige organismo, URL `https` y fecha de vigencia). Título ≤ 200, texto ≤ 50.000 caracteres, **máximo 200 documentos publicados**. Las reglas viven en Python puro y se repiten en CHECK y en las funciones | Un solo tipo: la ayuda de la app no tiene URL y rompería `CitationData` |
+| D-06 | **Contrato C4**: `PUT /v1/knowledge` con la instantánea completa de lo publicado `{revision, documents[]}`; el agente indexa y devuelve `{revision, documents}`. Reemplazo total: una instantánea vacía vacía la KB del agente. La web comprueba que `revision` y el número de documentos coinciden | Envío por documento: estados parciales y orden de entrega que reconciliar |
+| D-07 | **Sincronización**: la tabla `kb_sync` (fila única) guarda `revision`, `synced_revision`, `synced_at` y `last_error_code`. Publicar o retirar sube `revision` e **intenta** sincronizar dentro de la misma petición; si el agente falla, la publicación se mantiene y la pantalla muestra «Pendiente de sincronizar» con «Reintentar» | Revertir la publicación si falla el agente: acopla la edición a la disponibilidad del agente |
+| D-08 | **Auditoría** en `activity_log` con categoría `account` y acciones `kb.document_saved`, `kb.document_published`, `kb.document_retired`, `kb.document_discarded` y `kb.synced`; `entity_type = 'kb_document'`. El `metadata` lleva `{document_key, version, kind}` y **nunca** el texto, el título ni la URL | Categoría nueva `knowledge`: cambia el enum y la política de W-001 |
+| D-09 | **Fake del agente**: `FakeAgentsClient.sync_knowledge` guarda la última instantánea (para pruebas) y puede configurarse para fallar. `HttpAgentsClient` se activa con `AGENTS_BASE_URL` como el resto | |
+| D-10 | Un ADR nuevo (0017) fija la sincronización de la KB, porque ADR-0005 y ADR-0012 aceptados no se editan. Hasta que cuadre-agents implemente `/v1/knowledge`, la integración real queda sin activar | |
+
+## 2. Objetivo
+
+Que el administrador pueda, sin ver un solo dato financiero, (a) encontrar cualquier cuenta, promoverla a gestor, degradarla o suspenderla y reactivarla, con constancia de quién hizo qué y sin poder dejar la plataforma sin administradores; y (b) redactar, versionar, publicar y retirar los documentos que consulta el chatbot, y saber en cada momento si el agente tiene la última versión.
+
+## 3. Alcance explícito
+
+### 3.1 Base de datos
+- Migración `20261117100000_admin_last_admin.sql`: reemplaza `app.admin_set_role` y `app.admin_set_status` con el cerrojo, la segunda comprobación del rol y `private.ensure_admin_remains` (D-03). Misma firma, mismos permisos.
+- Migración `20261117100100_knowledge_base.sql`: `public.kb_documents` y `public.kb_sync`, RLS activada y forzada, restricciones con nombre y triggers que impiden cambiar un documento publicado salvo su paso a retirado (y borrar lo que no sea un borrador).
+- Migración `20261117100200_knowledge_functions.sql`: las funciones `app.kb_save_draft`, `app.kb_new_version`, `app.kb_discard_draft`, `app.kb_publish`, `app.kb_retire` y `app.kb_mark_synced`. Entradas de ambas tablas en `backend/tests/rls/rls_matrix.yaml`.
+
+### 3.2 Contrato
+- `contracts/python/cuadre_contracts/knowledge.py` (`KnowledgeDocument`, `KnowledgeSnapshot`, `KnowledgeAck`), `/v1/knowledge` en `contracts/agents-api/v1/openapi.yaml`, ejemplos en `contracts/examples/knowledge/`, esquemas regenerados con `export_schemas.py`, `CHANGELOG.md` y `VERSION` 1.2.0.
+
+### 3.3 Backend (FastAPI)
+- `AgentsClient.sync_knowledge(snapshot)` en `cuadre.agents` (Fake y HTTP).
+- Paquete `cuadre.admin`: reglas puras (validación del documento, estados, construcción de la instantánea), errores, modelos, repositorio con SQL explícito y servicio.
+- `api/routes_admin.py` con las rutas de §5.3.
+
+### 3.4 Frontend (Next.js)
+- `/admin/cuentas` y `/admin/conocimiento`; menú del administrador con las dos entradas activas; portada `/admin` actualizada.
+
+### 3.5 Pruebas
+- `backend/tests/admin/` (API, servicio y reglas puras), `backend/tests/rls/test_kb.py` y ampliación de `test_admin.py` (carrera entre administradores), `backend/tests/agents/` (cliente de KB), unitarias del frontend y `frontend/e2e/admin.spec.ts`, más los ajustes de `roles.spec.ts` y `responsive.spec.ts`.
+
+## 4. Alcance excluido
+
+- **Alta directa de cuentas, invitación por correo de un gestor nuevo y baja física de cuentas** (RGPD, SPEC-W-017, bloqueada por CONF-004). La baja es `suspended`.
+- **Acceso del administrador a datos financieros o de chat**, y soporte con consentimiento (D3, ADR-0005).
+- **Indexación, *embeddings*, recuperación y citas**: son de `cuadre-agents`. La web no llama a modelos (ADR-0012).
+- **Contenido real del corpus** (DEP-03) y texto legal definitivo del chatbot (CONF-003).
+- Importar documentos desde una URL, subir PDF, edición colaborativa, programar publicaciones y comparar versiones.
+- Cambiar el nombre, el correo o la contraseña de otra cuenta.
+- Un administrador que se modifica a sí mismo, o que cambia su propio rol o estado (W-001).
+
+## 5. Contrato de interfaces
+
+### 5.1 Reglas
+- **Rol y estado.** Roles `usuario`, `gestor`, `admin`; estados `active`, `suspended`. El objetivo nunca es quien llama (`cannot_modify_self`). Los cambios de cuentas se serializan con un cerrojo y, tras tomarlo, se vuelve a comprobar que quien llama sigue siendo administrador activo (`42501`); la plataforma nunca se queda sin un administrador activo (`last_admin`, invariante defensivo; D-03).
+- **Efecto inmediato.** El cambio rige en la petición siguiente porque el rol se lee de la base. Un gestor degradado pierde el acceso a sus autónomos (`private.gestor_has_access` exige rol `gestor`); un suspendido recibe `403 account_suspended`.
+- **Documento de KB** (reglas puras, todos los errores a la vez, con el campo):
+
+| Campo | Regla |
+|---|---|
+| `kind` | `app_help` o `official` |
+| `title` | 1 a 200 caracteres tras recortar |
+| `body` | 1 a 50.000 caracteres; sin caracteres de control salvo salto de línea y tabulador |
+| `publisher` | `official`: obligatorio, ≤ 120. `app_help`: vacío |
+| `url` | `official`: obligatoria, `https`, ≤ 500, sin credenciales. `app_help`: vacía |
+| `valid_as_of` | `official`: obligatoria, fecha ISO, no posterior a hoy en Madrid. `app_help`: opcional |
+
+- **Máquina de estados.** `draft → published` (publicar), `published → retired` (retirar), `draft → (borrado)` (descartar), `published|retired → nuevo draft` (nueva versión). Cualquier otra transición es `kb_wrong_state`. Publicar el documento 201 da `kb_limit_reached`.
+- **Revisión.** Cada publicación o retirada incrementa `kb_sync.revision` en la misma transacción. La instantánea enviada lleva esa revisión y **todos** los documentos `published`, ordenados por `document_key`.
+- **Sincronización.** Éxito: `synced_revision = revision`, `synced_at` y `last_error_code = null`. Fallo: se guarda el código (`agents_unavailable`, `agents_rejected` o `agents_invalid_response`), `synced_revision` no cambia y la pantalla muestra «Pendiente». Reintentar es idempotente. Si la revisión cambia mientras se sincroniza, el resultado solo marca la revisión que se envió.
+- **Texto de la KB.** Es contenido del administrador, no de un usuario: no lleva datos personales. La pantalla avisa «No pegues datos personales ni de clientes». Se trata como texto plano, nunca como HTML ni Markdown.
+- **Registros.** `request_id`, `user_id`, ruta, código y duración. Nunca correo de otra persona, título, texto ni URL de un documento.
+
+### 5.2 Base de datos
+```sql
+create table public.kb_documents (
+  id           uuid primary key default gen_random_uuid(),
+  document_key uuid not null,
+  version      integer not null check (version >= 1),
+  kind         text not null check (kind in ('app_help', 'official')),
+  title        text not null,
+  publisher    text,
+  url          text,
+  valid_as_of  date,
+  body         text not null,
+  status       text not null default 'draft' check (status in ('draft', 'published', 'retired')),
+  created_by   uuid references public.profiles (id) on delete set null,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  published_at timestamptz,
+  retired_at   timestamptz,
+  unique (document_key, version)
+  -- CHECK con nombre (title_shape, body_shape, kind_rules, status_dates, version_positive): longitudes, official exige publisher, url https y valid_as_of,
+  -- app_help sin url, published_at con status published, retired_at con retired
+);
+create unique index kb_one_published_per_key on public.kb_documents (document_key) where status = 'published';
+create unique index kb_one_draft_per_key     on public.kb_documents (document_key) where status = 'draft';
+
+create table public.kb_sync (
+  id               boolean primary key default true check (id),
+  revision         bigint not null default 0 check (revision >= 0),
+  synced_revision  bigint not null default 0 check (synced_revision between 0 and revision),
+  synced_at        timestamptz,
+  last_error_code  text,
+  updated_by       uuid references public.profiles (id) on delete set null  -- quién publicó, retiró o sincronizó por última vez
+);
+```
+**RLS.** Ambas tablas con RLS activada y forzada. `admin`: solo `SELECT`. `usuario` y `gestor`: ninguna política. **Nadie** escribe directamente (tampoco `service_role`): solo las funciones `app.*`, todas `SECURITY DEFINER` con `search_path = ''`, que comprueban `private.is_admin()` (`42501`) y escriben `activity_log` (D-08) en la misma transacción:
+
+| Función | Efecto |
+|---|---|
+| `app.kb_save_draft(p_id uuid, p_values jsonb) → uuid` | Con `p_id` nulo crea un documento nuevo (clave nueva, versión 1); si no, actualiza ese borrador (la API trabaja con el id de la fila). `invalid_kb_document` con el primer campo que falla en el `DETAIL` |
+| `app.kb_new_version(p_document_key uuid) → uuid` | Copia la última versión publicada o retirada en un borrador `version + 1` |
+| `app.kb_discard_draft(p_id uuid)` | Borra un borrador |
+| `app.kb_publish(p_id uuid) → bigint` | Publica el borrador, retira el publicado anterior, sube `revision` y devuelve la nueva |
+| `app.kb_retire(p_id uuid) → bigint` | Retira un publicado y devuelve la nueva revisión |
+| `app.kb_mark_synced(p_revision bigint, p_error text)` | Guarda el resultado de la sincronización de esa revisión |
+
+Errores de las funciones: `kb_not_found`, `kb_wrong_state`, `kb_limit_reached`, `invalid_kb_document`; `42501` si no es administrador activo.
+
+### 5.3 API HTTP (solo rol `admin`; `usuario` y `gestor` reciben `403 forbidden`)
+| `operation_id` | Ruta | Respuesta |
+|---|---|---|
+| `list_accounts` | `GET /api/admin/accounts?role=&status=&q=&cursor=` | `{items: Account[], next_cursor}`; `Account = {id, email, display_name, role, status, created_at}` |
+| `set_account_role` | `POST /api/admin/accounts/{id}/role` `{role}` | `Account`. `404 target_not_found`, `409 cannot_modify_self`, `403 forbidden` si quien llama dejó de ser administrador (también tras perder una carrera con otro administrador), `422` valor no válido |
+| `set_account_status` | `POST /api/admin/accounts/{id}/status` `{status}` | `Account`. Mismos errores |
+| `list_account_activity` | `GET /api/admin/activity?cursor=` | Últimos eventos de categoría `account` (acción, quién, sobre quién, cuándo, `metadata`); 50 por página |
+| `list_kb_documents` | `GET /api/admin/knowledge?status=` | Documentos sin el texto: `{id, document_key, version, kind, title, publisher, valid_as_of, status, updated_at}` |
+| `get_kb_document` | `GET /api/admin/knowledge/{id}` | Documento completo, con el texto |
+| `create_kb_document` | `POST /api/admin/knowledge` | `201` borrador. `422 invalid_kb_document` con `fields` |
+| `update_kb_document` | `PUT /api/admin/knowledge/{id}` | Borrador actualizado. `409 kb_wrong_state` si no es borrador |
+| `create_kb_version` | `POST /api/admin/knowledge/{id}/new-version` | `201` borrador nuevo |
+| `discard_kb_document` | `POST /api/admin/knowledge/{id}/discard` | `204` |
+| `publish_kb_document` | `POST /api/admin/knowledge/{id}/publish` | `{document, sync}` |
+| `retire_kb_document` | `POST /api/admin/knowledge/{id}/retire` | `{document, sync}` |
+| `get_kb_sync` | `GET /api/admin/knowledge-sync` | `{revision, synced_revision, synced_at, last_error_code, status}`; `status` = `synced` o `pending` |
+| `sync_knowledge` | `POST /api/admin/knowledge-sync` | El mismo objeto tras el intento. Un fallo del agente **no** es un error HTTP: `status = pending` y el código en `last_error_code` |
+
+`sync` (en publicar y retirar) tiene la forma de `get_kb_sync`. Todas las respuestas llevan `Cache-Control: private, no-store`. Errores en `application/problem+json` con `code` estable y `detail` en español.
+
+### 5.4 Contrato con cuadre-agents (C4, versión 1.2.0)
+`PUT /v1/knowledge`, con la misma autenticación que C1 y C2.
+```json
+// petición
+{ "revision": 7,
+  "documents": [
+    { "id": "…uuid del document_key…", "version": 2, "kind": "official",
+      "title": "…", "publisher": "AEAT", "url": "https://…", "valid_as_of": "2026-10-01",
+      "body": "…" } ] }
+// respuesta 200
+{ "revision": 7, "documents": 1 }
+```
+Los campos nuevos son opcionales (cambio compatible dentro de 1.x). El agente puede responder `400` (instantánea no válida) o `5xx`. La web **valida** la respuesta de forma estricta: `revision` y `documents` deben coincidir con lo enviado, y cualquier otra forma cuenta como `agents_invalid_response`. `injection_suspected` no aplica: el texto lo escribe el administrador.
+
+### 5.5 Backend
+`cuadre.admin` con reglas puras (validación del documento, máquina de estados, construcción de la instantánea) en módulos declarados `PURE` en su prueba de frontera; el repositorio y el servicio son `IMPURE`. El servicio abre `user_transaction` con la identidad del administrador, traduce `psycopg.Error` con `translate_db_error` y **no** mantiene la conexión abierta durante la llamada al agente (se lee la instantánea, se suelta la conexión, se llama y se abre otra transacción corta para `kb_mark_synced`).
+
+### 5.6 Frontend
+- **`/admin/cuentas`**: filtros por rol y estado, búsqueda por correo, tabla en escritorio y tarjetas en móvil; cada fila con rol y estado en texto, «Cambiar rol» y «Suspender» o «Reactivar» con confirmación en dos pasos y foco gestionado; la propia fila del administrador sin acciones; «Ver más» por cursor; panel «Cambios recientes» con los eventos de `list_account_activity`. Aviso fijo: «No ves datos financieros de nadie».
+- **`/admin/conocimiento`**: lista por estado con pestañas, formulario de borrador (tipo, título, organismo, URL, vigencia, texto) con errores junto al campo y resumen de errores, acciones «Publicar», «Retirar», «Nueva versión» y «Descartar», e indicador de sincronización («Sincronizado» o «Pendiente de sincronizar», con «Reintentar»). El texto se muestra como texto plano.
+- Menú del administrador: «Cuentas» y «Base de conocimiento» activas. Tokens del prototipo, foco visible, etiquetas en cada campo y sin scroll horizontal a 390 y 1.440 px. Las lecturas son Server Components y las escrituras Server Actions que solo reenvían a la API.
+
+## 6. Restricciones técnicas
+- Sin llamadas a APIs de modelos ni SDKs en este repositorio. La web envía texto al agente solo por C4 y trata su respuesta como dato no confiable.
+- La service key no se usa: todo va con `user_transaction` y la identidad del administrador.
+- Sin `float`; fechas con `today_in_madrid` y reloj inyectado; el administrador no ve importes de nadie (ADR-0005).
+- Toda tabla nueva con RLS activada y forzada en su propia migración y registrada en `rls_matrix.yaml`; las reglas críticas (último administrador, inmutabilidad de lo publicado, una versión publicada por documento) van en triggers, índices o funciones, no solo en la API.
+- No se editan a mano los esquemas generados (`contracts/**/schemas`, `backend/openapi.json`, `frontend/src/api/schema.d.ts`).
+- Sin trabajo tras la respuesta (ADR-0016): la sincronización ocurre dentro de la petición, con el presupuesto de tiempo del cliente de agentes.
+- Datos solo sintéticos; el seed no incluye documentos de KB reales.
+
+## 7. Criterios de aceptación (Given-When-Then)
+
+**AC-01 · Listado.** *Given* el administrador y cuentas de los tres roles; *When* pide `GET /api/admin/accounts`; *Then* recibe solo id, correo, nombre, rol, estado y alta, ordenadas de más nuevas a más antiguas, con cursor estable, y los filtros `role`, `status` y `q` se combinan.
+
+**AC-02 · Búsqueda segura.** *Given* un `q` con `%`, `_` o comillas; *Then* se trata como texto literal y no ensancha ni rompe la consulta.
+
+**AC-03 · Sin datos financieros.** *Given* el administrador; *Then* no lee `business_profiles`, `clients`, `invoices`, `expenses`, `documents`, `chat_*`, `gestor_access` ni `gestor_notes`, y ninguna ruta ni pantalla de administración muestra un importe.
+
+**AC-04 · Solo administrador.** *Given* un usuario, un gestor, un administrador suspendido y una petición sin sesión; *Then* las rutas de §5.3 responden `403 forbidden`, `403 forbidden`, `403 account_suspended` y `401`.
+
+**AC-05 · Cambiar rol.** *Given* una cuenta `usuario`; *When* el administrador la pasa a `gestor`; *Then* la respuesta lo refleja, `activity_log` recibe `account.role_changed` con `{from, to}` y la cuenta actúa como gestor en su siguiente petición.
+
+**AC-06 · Degradar a un gestor.** *Given* un gestor con acceso activo a un autónomo; *When* se le pasa a `usuario`; *Then* en su siguiente petición no ve la cartera ni al autónomo.
+
+**AC-07 · Suspender y reactivar.** *Given* una cuenta activa; *When* se suspende; *Then* su siguiente petición da `403 account_suspended` y se cierra su sesión; *When* se reactiva; *Then* vuelve a entrar. Cada cambio queda en `activity_log`.
+
+**AC-08 · Sobre uno mismo.** *Given* el administrador; *When* cambia su propio rol o estado; *Then* `409 cannot_modify_self` y no se escribe nada.
+
+**AC-09 · Objetivo inexistente.** *Given* un id que no existe; *Then* `404 target_not_found`.
+
+**AC-10 · Último administrador (carrera).** *Given* dos administradores A y B; *When* A degrada o suspende a B **a la vez** que B hace lo mismo con A; *Then* gana la operación que confirma primero y la otra, que ya no viene de un administrador, recibe `42501` (`403 forbidden` por la API); nunca terminan las dos. *And* `private.ensure_admin_remains()` aborta con `last_admin` si una transacción dejara cero administradores activos (invariante defensivo, que hoy ninguna ruta alcanza), y no es ejecutable por la aplicación.
+
+**AC-11 · Confirmación en la pantalla.** *Given* `/admin/cuentas`; *When* el administrador pulsa «Cambiar rol» o «Suspender»; *Then* aparece una confirmación en la misma fila con el foco en el botón de confirmar; «Cancelar» o `Escape` la cierran y devuelven el foco; no se usan diálogos del navegador; la fila del propio administrador no ofrece acciones.
+
+**AC-12 · Documento válido.** *Given* un documento `official` con organismo, URL `https`, vigencia y texto; *When* se crea; *Then* `201` borrador versión 1; un `app_help` sin URL también se crea.
+
+**AC-13 · Documento no válido.** *Given* un `official` sin organismo, con URL `http://` y vigencia futura, y un título de 201 caracteres; *Then* `422 invalid_kb_document` con **todos** los campos fallidos; y la base lo rechaza igual si se llama a la función directamente.
+
+**AC-14 · Publicar.** *Given* un borrador válido; *When* se publica; *Then* pasa a `published` con `published_at`, `kb_sync.revision` sube en uno y se intenta la sincronización.
+
+**AC-15 · Publicado inmutable.** *Given* un documento publicado; *When* se intenta `PUT` o un `UPDATE` directo de su texto; *Then* `409 kb_wrong_state` y la base lo impide aunque se salte la API.
+
+**AC-16 · Nueva versión.** *Given* un publicado versión 1; *When* se pide «Nueva versión» y se publica el borrador versión 2; *Then* la versión 1 pasa a `retired` en la misma transacción y hay una sola publicada por `document_key`; una segunda «Nueva versión» con un borrador abierto da `409 kb_wrong_state`.
+
+**AC-17 · Retirar y descartar.** *Given* un publicado; *When* se retira; *Then* sale de la instantánea y la revisión sube. *Given* un borrador; *When* se descarta; *Then* desaparece y no cambia la revisión. Descartar un publicado da `409 kb_wrong_state`.
+
+**AC-18 · Límite.** *Given* 200 documentos publicados; *When* se publica otro; *Then* `422 kb_limit_reached` y no cambia nada.
+
+**AC-19 · Sincronización correcta.** *Given* un agente que acepta; *When* se publica; *Then* el agente recibe la instantánea con todos los publicados y la revisión, `synced_revision = revision` y `get_kb_sync` devuelve `synced`.
+
+**AC-20 · Sincronización fallida.** *Given* un agente caído, que rechaza o que responde con una `revision` distinta, un número de documentos distinto o un cuerpo que no es el contrato; *When* se publica; *Then* la publicación **se mantiene**, la respuesta lleva `status = pending` con el código (`agents_unavailable`, `agents_rejected` o `agents_invalid_response`) y el administrador ve «Pendiente de sincronizar».
+
+**AC-21 · Reintento.** *Given* el estado del AC-20 y el agente recuperado; *When* se llama a `sync_knowledge` una o dos veces; *Then* queda `synced` y el segundo intento no cambia nada. Si la revisión subió durante el envío, solo se marca la que se envió.
+
+**AC-22 · Auditoría sin contenido.** *Given* cualquier operación de KB; *Then* `activity_log` recibe la acción de D-08 con `actor_role = 'admin'` y un `metadata` que **no** contiene título, texto, organismo ni URL; el administrador la lee, el usuario y el gestor no.
+
+**AC-23 · Aislamiento de la KB (NFR-06).** *Given* un usuario y un gestor; *Then* no leen ni escriben `kb_documents` ni `kb_sync`, y ninguna respuesta de las rutas de usuario o de gestor la incluye; nadie (tampoco `service_role`) escribe las tablas fuera de las funciones.
+
+**AC-24 · Contrato.** *Given* el contrato 1.2.0; *Then* `export_schemas.py --check` y `validate_examples.py` terminan con código 0, los ejemplos de `contracts/examples/knowledge/` validan, `CHANGELOG.md` y `VERSION` están al día y `FakeAgentsClient` y `HttpAgentsClient` cumplen el mismo Protocol, incluida la validación estricta de la respuesta.
+
+**AC-25 · Pantallas.** *Given* el administrador en `/admin/cuentas` y `/admin/conocimiento`; *Then* ve el menú con las dos entradas activas, puede completar los flujos de los AC-05, 07, 12 a 17 y 21, los errores salen junto al campo, todos los campos tienen etiqueta, no hay errores de consola ni scroll horizontal a 390 y 1.440 px, y el usuario y el gestor que abren esas rutas llegan a `/403`.
+
+## 8. Criterios de verificación ejecutables
+
+### 8.1 Requisitos previos
+Los de SPEC-W-010 §8.1: pila de Supabase en marcha, puertos 3100 (`E2E_WEB_PORT`), 8000 y 8765 libres, sin red y con datos sintéticos; memoria libre suficiente para los E2E (1 worker) y ninguna tarea mía anterior viva.
+
+### 8.2 Secuencia (desde la raíz; todos terminan con código 0)
+
+```powershell
+pip install -r contracts/requirements.txt ; pip install -e contracts/python ; pip install -e "backend[dev]"
+python contracts/tools/export_schemas.py --check ; python contracts/tools/validate_examples.py   # AC-24
+npx supabase db reset                                              # aplica las dos migraciones nuevas
+pytest backend/tests/rls -m rls -q                                 # AC-03, AC-10, AC-15, AC-23
+pytest backend/tests/admin backend/tests/agents -q                 # resto de criterios de backend
+pytest backend/tests -m "not rls" -q
+ruff check backend ; ruff format --check backend
+python backend/scripts/export_openapi.py --check
+npm --prefix frontend run gen:api -- --check
+npm --prefix frontend run lint ; npm --prefix frontend run typecheck ; npm --prefix frontend run test:unit
+npm --prefix frontend run build ; npm --prefix frontend run check:bundle
+E2E_WEB_PORT=3100 npm --prefix frontend exec -- playwright test e2e/admin.spec.ts e2e/roles.spec.ts e2e/responsive.spec.ts --workers=1   # AC-11 y AC-25
+```
+
+**Comando único de la spec** (el de `tasks.json`): `pytest backend/tests/admin backend/tests/rls`, además de `pytest backend/tests/agents`, la comprobación de contratos y el E2E.
+
+### 8.3 Correspondencia criterio → prueba (prevista; se corrige en el hito 7)
+
+| Criterio | Prueba |
+|---|---|
+| AC-01, AC-02, AC-04 | `backend/tests/admin/test_accounts_api.py` |
+| AC-03, AC-23 | `backend/tests/rls/test_admin.py`, `test_kb.py` y `test_rls_guard.py` (matriz) |
+| AC-05, AC-06, AC-07, AC-08, AC-09 | `backend/tests/admin/test_accounts_api.py` y `backend/tests/rls/test_admin.py` |
+| AC-10 | `backend/tests/rls/test_admin.py` (dos conexiones y cerrojo; invariante `ensure_admin_remains`) y `backend/tests/admin/test_accounts_api.py` (el `42501` sale como `403 forbidden`) |
+| AC-12, AC-13 | `backend/tests/admin/test_kb_rules.py` (puro), `test_kb_api.py` y `backend/tests/rls/test_kb.py` |
+| AC-14 a AC-18 | `backend/tests/admin/test_kb_api.py`, `test_kb_state.py` (puro) y `backend/tests/rls/test_kb.py` |
+| AC-19, AC-20, AC-21 | `backend/tests/admin/test_kb_sync.py` y `backend/tests/agents/test_knowledge_client.py` |
+| AC-22 | `backend/tests/rls/test_kb.py` y `backend/tests/admin/test_kb_audit.py` |
+| AC-24 | `contracts/tools/export_schemas.py --check`, `validate_examples.py` y `backend/tests/agents/test_knowledge_client.py` |
+| AC-11, AC-25 | `frontend/src/lib/admin-*.test.ts` y `frontend/e2e/admin.spec.ts` (Chromium, Firefox, WebKit; 390 y 1.440 px), con ajustes de `roles.spec.ts` y `responsive.spec.ts` |
+
+### 8.4 Definición de hecho
+La secuencia termina con código 0 en local y en CI; `pytest backend/tests/rls -m rls` pasa; `tasks.json` actualizado; ADR-0005 y ADR-0017 enlazados; contrato 1.2.0 avisado a cuadre-agents en el `CHANGELOG`; sin secretos ni datos reales.
+
+## Anexo A · Orden de implementación (un commit por hito)
+
+1. Spec y `tasks.json`. **Hecho** (2026-11-17).
+2. Migraciones (último administrador y KB), RLS, matriz y pruebas de SQL. **Hecho** (2026-11-17, B.1).
+3. Contrato 1.2.0 y `AgentsClient.sync_knowledge` (Fake y HTTP). ADR-0017.
+4. Paquete `cuadre.admin`, rutas, OpenAPI y cliente regenerados.
+5. Frontend de cuentas, menú y portada.
+6. Frontend de la base de conocimiento.
+7. E2E, mutaciones, matriz criterio→prueba y cierre.
+
+## Anexo B · Decisiones que esta spec deja a la implementación
+
+- Valores exactos de los códigos de error nuevos y su texto en español, y los verbos que falten en `test_operation_ids.py` (`publish`, `retire`, `sync`), con comentario de spec.
+- Clave del cerrojo advisory de administradores y forma de la comprobación posterior al bloqueo.
+- Forma del cursor del listado (opaco, sin firma, como en `list_documents`).
+- Dependencia externa abierta: cuadre-agents debe implementar `PUT /v1/knowledge`; hasta entonces `HttpAgentsClient.sync_knowledge` no se activa en producción sin `AGENTS_BASE_URL`.
+
+### B.1 Hito 2 · Base de datos · 2026-11-17
+
+- **Tres migraciones** (no dos, como el chat: tablas y funciones aparte): `20261117100000_admin_last_admin.sql`, `20261117100100_knowledge_base.sql` y `20261117100200_knowledge_functions.sql`. `npx supabase db reset` las aplica desde cero.
+- **Corrección de D-03 y AC-10.** Con el cerrojo asesor y la segunda comprobación del rol, el administrador que pierde la carrera recibe `42501` (`403` por la API), no `last_admin`: quien llama es siempre un administrador activo distinto del objetivo, así que ningún cambio suelto deja cero administradores. `private.ensure_admin_remains()` queda como invariante defensivo (se prueba directamente en una transacción que se deshace; la aplicación no puede ejecutarlo). La prueba de la carrera usa dos conexiones y **falla con la versión anterior de las funciones** (sin cerrojo quedan las dos cuentas degradadas).
+- **Pruebas sin aislamiento.** La base de pruebas no se limpia entre tests (cada test crea cinco cuentas que no se borran): por eso la carrera no necesita suspender a los demás administradores y toda prueba de KB que escribe corre en una transacción de la conexión de administrador que siempre se deshace, con `SET LOCAL ROLE` y las claims de cada persona (un punto de guardado por llamada y `RESET ROLE` explícito). Si no, los publicados confirmados romperían el tope de 200 de las pruebas siguientes.
+- **Matriz de RLS.** Las tablas de KB no tienen dueño: `kb_documents` usa `created_by` y `kb_sync` usa `updated_by` como `owner_column`. `test_rls_roles.py` entiende dos expectativas nuevas para el administrador: `seeded` (al menos las filas sembradas de alicia y beto) y `any` (sin comprobar el conjunto; solo se compara exacto lo que ven los demás, que es nada). `kind: config`; ningún código lee `kind`.
+- **Restricciones.** Se quitaron `kind_values` y `status_values` (redundantes: `kind_rules` y `status_dates` ya limitan los valores y Postgres informa solo de la primera que salta). `kb_documents.created_by` pasa a `NULL` si se borra la cuenta del administrador y el trigger deja pasar solo ese cambio, también en un publicado (probado borrando el perfil). `kb_new_version` ya no comprueba aparte «hay un borrador abierto»: un borrador siempre es la última versión y el índice `kb_one_draft_per_key` lo respalda.
+- **Resultados.** 47 pruebas nuevas en `test_kb.py`, 6 nuevas en `test_admin.py` (12 en total) y 28 de la matriz (guarda de privilegios y roles para las dos tablas): 81 nuevas. RLS: 1.999 correctas; no RLS: 4.974 correctas; `ruff check`, `ruff format --check` y `export_openapi.py --check` en verde (no hay rutas nuevas).
+- **Mutaciones del SQL** (74, aplicadas a la base local con la migración original restaurada tras cada una): 71 detectadas y 3 que sobreviven. Dos son **equivalentes por diseño** (quitar `ensure_admin_remains()` de `admin_set_role` o de `admin_set_status`: ninguna ruta lo alcanza). La tercera es un **límite conocido**: quitar el bloqueo temprano de `kb_sync` en `kb_publish` solo se notaría con dos publicaciones simultáneas con 199 publicados confirmados, que la base de pruebas no puede sembrar (un publicado no se borra); sin él, la revisión y el tope siguen protegidos por el `update` posterior de `kb_sync`, pero el tope podría contarse mal bajo concurrencia exacta. Los supervivientes iniciales útiles (retirar un publicado cambiando su texto; abrir una versión nueva con un borrador abierto) pasaron a detectarse con una prueba y con la simplificación de arriba.

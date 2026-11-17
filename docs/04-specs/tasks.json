@@ -6,7 +6,7 @@
     "name": "cuadre-agents",
     "spec_prefix": "SPEC-A"
   },
-  "updated": "2026-11-16",
+  "updated": "2026-11-17",
   "status_values": [
     "propuesta",
     "especificada",
@@ -644,8 +644,8 @@
     {
       "id": "SPEC-W-015",
       "title": "Administración: cuentas, roles y base de conocimiento del chatbot",
-      "file": null,
-      "status": "propuesta",
+      "file": "docs/04-specs/SPEC-W-015-administracion.md",
+      "status": "en-progreso",
       "priority": "must",
       "risk": "bajo",
       "stories": [],
@@ -653,25 +653,42 @@
         "RF-019"
       ],
       "nfr": [
-        "NFR-06"
+        "NFR-06",
+        "NFR-07"
       ],
-      "constraints": [],
+      "constraints": [
+        "RES-05",
+        "RES-06",
+        "RES-07"
+      ],
       "adr": [
-        "0005"
+        "0003",
+        "0005",
+        "0006",
+        "0012",
+        "0015",
+        "0016",
+        "0017"
       ],
       "depends_on": [
-        "SPEC-W-001"
+        "SPEC-W-001",
+        "SPEC-W-004"
       ],
       "blocked_by": [],
       "external": [
         "DEP-03 corpus del chatbot",
-        "contrato de la base de conocimiento v1.1 con cuadre-agents (aún sin definir)"
+        "SPEC-A-* de cuadre-agents: PUT /v1/knowledge (contrato C4, versión 1.2.0)"
       ],
       "prd_legacy_ids": [],
+      "acceptance_criteria": 25,
       "verification": [
-        "pytest backend/tests/admin backend/tests/rls"
+        "pytest backend/tests/admin backend/tests/rls",
+        "pytest backend/tests/agents",
+        "python contracts/tools/export_schemas.py --check ; python contracts/tools/validate_examples.py",
+        "npm --prefix frontend exec -- playwright test e2e/admin.spec.ts e2e/roles.spec.ts e2e/responsive.spec.ts",
+        "secuencia completa: SPEC-W-015 §8.2"
       ],
-      "notes": "Pantallas sobre app.admin_set_role / app.admin_set_status (creadas en W-001). El administrador sigue sin ver datos financieros (D3)."
+      "notes": "Cuentas (listar, cambiar rol, suspender y reactivar sobre app.admin_set_role / app.admin_set_status de W-001) y base de conocimiento del chatbot (documentos app_help y official, borrador, publicado y retirado, versionados e inmutables al publicar, con texto) sincronizada con el agente por un contrato nuevo C4 (PUT /v1/knowledge, contrato 1.2.0; el CHANGELOG ya lo anunciaba para 1.2, no 1.1). El administrador sigue sin ver datos financieros (D3). Decidido por la persona el 2026-11-17: alcance de cuentas y KB completa con contrato, documentos con metadatos y texto, gestor solo por promoción (sin alta directa ni service key) y protección de último administrador en la base. Matiz de la spec: con la regla actual un solo cambio no puede dejar cero administradores; la protección cubre la carrera entre dos administradores que se degradan a la vez (cerrojo advisory y segunda comprobación). Spec escrita el 2026-11-17 con diez decisiones (D-01 a D-10) y 25 criterios; pendientes de visto bueno antes del hito 2. Siete hitos en el Anexo A. Hito 1 hecho (spec y tasks.json). Hito 2 hecho en local (tres migraciones: cerrojo asesor y segunda comprobación del rol en app.admin_set_role y admin_set_status, con private.ensure_admin_remains como invariante defensivo; kb_documents y kb_sync con RLS forzada, restricciones con nombre, índices únicos parciales y triggers de inmutabilidad; seis funciones app.kb_* con auditoría sin contenido; matriz de RLS con las expectativas nuevas seeded y any; 81 pruebas nuevas, RLS 1999 y no RLS 4974 en verde; 74 mutaciones: 71 detectadas, 2 equivalentes por diseño y 1 límite conocido, el bloqueo temprano de kb_sync; Anexo B.1). Corrección de D-03 y AC-10: el administrador que pierde la carrera recibe 42501 (403), no last_admin. Dependencia externa abierta: cuadre-agents debe implementar /v1/knowledge; hasta entonces solo funciona el FakeAgentsClient. CONF-003 sigue abierto y DEP-03 (corpus real) queda fuera."
     },
     {
       "id": "SPEC-W-016",

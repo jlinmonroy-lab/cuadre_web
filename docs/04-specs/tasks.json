@@ -485,7 +485,7 @@
       "id": "SPEC-W-011",
       "title": "Servidor MCP de solo lectura y token acotado",
       "file": "docs/04-specs/SPEC-W-011-mcp-solo-lectura.md",
-      "status": "propuesta",
+      "status": "en-progreso",
       "priority": "must",
       "risk": "medio",
       "stories": [

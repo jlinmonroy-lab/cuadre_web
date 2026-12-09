@@ -9,7 +9,7 @@ import os
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +24,7 @@ from cuadre.main import create_app
 from cuadre.mcp.registry import ToolHandler
 from cuadre.mcp.service import McpService
 from cuadre.mcp.token import issue_token
+from cuadre.mcp.tools import build_handlers
 from cuadre_contracts.mcp_tools import ResumenPeriodoOutput
 from tests.agents.support import make_settings
 from tests.api.conftest import FakeJwksClient, Signer, jwks_client, signer  # noqa: F401 - fixtures de otro conftest
@@ -54,7 +55,9 @@ class McpApi:
     def token(
         self, person: Person, *, ago: float = 0, secret: str = SECRET, conversation: uuid.UUID | None = None
     ) -> str:
-        issued = datetime.now(UTC) - timedelta(seconds=ago)
+        issued = self.app.state.clock.now() - timedelta(
+            seconds=ago
+        )  # el reloj de la aplicación: en las pruebas con fecha fija, la suya
         return issue_token(secret, person.id, conversation or uuid.uuid4(), issued)
 
     def post(self, body: Any, token: str | None = None, *, headers: dict[str, str] | None = None) -> Any:
@@ -77,6 +80,12 @@ class McpApi:
     def web(self, method: str, url: str, person: Person) -> Any:
         """Una petición de la API normal de la web, con el JWT de Supabase de la persona (para comprobar lo que ven ella o su gestor)."""
         return self.client.request(method, url, headers={"Authorization": f"Bearer {self.signer.token(person)}"})
+
+    def use_clock(self, clock: Any) -> None:
+        """Pone un reloj fijo en la aplicación y en el servidor MCP (que lo recibe al arrancar): para las pruebas que dependen de «hoy»."""
+        self.app.state.clock = clock
+        pool, config = self.app.state.db_pool, self.app.state.mcp_config
+        self.app.state.mcp_service = McpService(pool, config, clock, build_handlers(pool, clock))
 
     def serve(self, handlers: Mapping[str, ToolHandler]) -> None:
         """Sustituye las lecturas del servidor (los hitos 5 y 6 aún no existen en este punto)."""

@@ -40,6 +40,7 @@ from cuadre.documents.storage import HttpStorage
 from cuadre.invoicing.storage import invoice_storage
 from cuadre.mcp.config import get_mcp_config
 from cuadre.mcp.service import McpService
+from cuadre.mcp.tools import build_handlers
 from cuadre.notifications import get_email_sender
 from cuadre.profile.limits import LOGO_BUCKET, LOGO_PATH
 
@@ -56,7 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.db_pool = pool
         mcp_config = app.state.mcp_config
         if mcp_config is not None:  # sin configuración, `/mcp` responde 404 (SPEC-W-011 D-04)
-            app.state.mcp_service = McpService(pool, mcp_config, app.state.clock)
+            app.state.mcp_service = McpService(pool, mcp_config, app.state.clock, build_handlers(pool, app.state.clock))
         try:
             yield
         finally:

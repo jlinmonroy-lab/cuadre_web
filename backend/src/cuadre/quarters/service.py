@@ -85,6 +85,21 @@ class QuarterService:
             raise errors.unsupported_vat_rate() from None
         return present(model)
 
+    def modelo_303_on(self, conn: Connection[DictRow], year: int, quarter: int) -> Modelo303:
+        """El 303 con una conexión ya abierta con la identidad de la persona (SPEC-W-011 D-06): mismo periodo, mismas lecturas y mismos errores."""
+        today, year, quarter = self._period(year, quarter)
+        start, end = quarter_bounds(year, quarter)
+        try:
+            invoices = invoice_rows(conn, start, end)
+            expenses = expense_rows(conn, start, end)
+            model = build_modelo_303(year, quarter, invoices, expenses, today)
+        except QuarterTooLarge:
+            raise errors.quarter_too_large() from None
+        except UnsupportedVatRate:
+            logger.warning("modelo_303_unsupported_vat_rate", extra={"year": year, "quarter": quarter})
+            raise errors.unsupported_vat_rate() from None
+        return present(model)
+
     def modelo_130(
         self,
         user: CurrentUser,
@@ -102,6 +117,18 @@ class QuarterService:
                     on_read(conn)
                 incomes = income_rows(conn, year_start(year), end)
                 costs = cost_rows(conn, year_start(year), end)
+            model = build_modelo_130(year, quarter, incomes, costs, today)
+        except QuarterTooLarge:
+            raise errors.period_too_large() from None
+        return present_130(model)
+
+    def modelo_130_on(self, conn: Connection[DictRow], year: int, quarter: int) -> Modelo130:
+        """El 130 con una conexión ya abierta con la identidad de la persona (SPEC-W-011 D-06): mismo periodo, mismas lecturas y mismos errores."""
+        today, year, quarter = self._period(year, quarter)
+        _, end = quarter_bounds(year, quarter)
+        try:
+            incomes = income_rows(conn, year_start(year), end)
+            costs = cost_rows(conn, year_start(year), end)
             model = build_modelo_130(year, quarter, incomes, costs, today)
         except QuarterTooLarge:
             raise errors.period_too_large() from None

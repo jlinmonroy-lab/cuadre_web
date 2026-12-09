@@ -16,8 +16,8 @@ from tests.rules.test_admin_boundary import import_lines
 from tests.rules.test_validators_boundary import clock_calls, forbidden_imports
 
 MCP = SRC / "mcp"
-PURE = {"__init__.py", "errors.py", "protocol.py", "token.py"}
-IMPURE = {"config.py", "registry.py", "repository.py", "service.py"}
+PURE = {"__init__.py", "adapters.py", "errors.py", "protocol.py", "token.py"}
+IMPURE = {"config.py", "registry.py", "repository.py", "service.py", "tools.py"}
 MODEL_SDKS = ("anthropic", "openai", "mcp", "google.generativeai", "cohere", "mistralai", "langchain", "litellm")
 
 

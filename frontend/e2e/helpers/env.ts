@@ -60,8 +60,8 @@ export const PEOPLE: Record<RoleKey, Person> = {
     name: "Adán",
     home: "/admin",
     roleLabel: "Administrador",
-    nav: ["Cuentas"],
-    enabledNav: [],
+    nav: ["Cuentas", "Base de conocimiento"],
+    enabledNav: ["Cuentas"], // SPEC-W-015: la base de conocimiento se activa con el hito 6
   },
 };
 

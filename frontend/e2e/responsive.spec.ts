@@ -22,6 +22,7 @@ const SIGNED_IN_PAGES: [RoleKey, string][] = [
   ["alicia", "/403"],
   ["gina", "/cartera"],
   ["adan", "/admin"],
+  ["adan", "/admin/cuentas"],
 ];
 
 for (const path of ANONYMOUS_PAGES) {

@@ -6,18 +6,26 @@ como cliente: lo mismo que recorrerá la API en el E2E.
 
 import json
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from threading import Thread
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx2 as httpx
 import pytest
 
+from cuadre.agents import AgentsClient, is_stale_revision, sync_error_code
 from cuadre.agents.errors import AgentsError, FailureCode
 from cuadre.agents.fake import FakeAgentsClient
 from cuadre.agents.http import HttpAgentsClient
 from cuadre.agents.sse import frames_of
-from cuadre_contracts import ChatRequest, ExtractRequest
+from cuadre_contracts import (
+    ChatRequest,
+    ExtractRequest,
+    KnowledgeAck,
+    KnowledgeDocument,
+    KnowledgeKind,
+    KnowledgeSnapshot,
+)
 from cuadre_contracts.extract import MimeType
 from tests.agents.e2e_server import (
     E2E_CHAT_FIXTURES,
@@ -26,11 +34,13 @@ from tests.agents.e2e_server import (
     MAX_PACE_MS,
     AgentsServer,
     ChatMarker,
+    KbMarker,
     Marker,
     chat_reply,
     encode_frame,
     fixture_reply,
     parse_chat_marker,
+    parse_kb_marker,
     parse_marker,
 )
 from tests.agents.server import Reply, ScriptedServer, closed_port_url
@@ -494,3 +504,255 @@ def test_a_history_bigger_than_an_extract_request_is_accepted(double: AgentsServ
     body = json.dumps(data).encode()
     assert 65_536 < len(body) < 262_144  # más que el tope de una lectura de factura, menos que el de un chat
     assert post_chat(double, body).status_code == 200
+
+
+# --- Base de conocimiento (C4, SPEC-W-015 hito 7) --------------------------------------------------------------------------------
+
+KB_HEADERS = {"Authorization": f"Bearer {API_KEY}", "X-Cuadre-Contract-Version": "1", "X-Request-Id": "req-kb-e2e"}
+
+
+def kb_document(
+    body: str = "Texto de ayuda", *, document_id: UUID | None = None, version: int = 1
+) -> KnowledgeDocument:
+    return KnowledgeDocument(
+        id=document_id or uuid4(), version=version, kind=KnowledgeKind.app_help, title="Documento de E2E", body=body
+    )
+
+
+def kb_snapshot(revision: int, *documents: KnowledgeDocument) -> KnowledgeSnapshot:
+    return KnowledgeSnapshot(revision=revision, documents=list(documents))
+
+
+def kb_sync(double: AgentsServer, snapshot: KnowledgeSnapshot) -> KnowledgeAck:
+    return HttpAgentsClient(double.url, API_KEY).sync_knowledge(snapshot, request_id="req-kb-e2e")
+
+
+def kb_failure(double: AgentsServer, snapshot: KnowledgeSnapshot) -> AgentsError:
+    with pytest.raises(AgentsError) as caught:
+        kb_sync(double, snapshot)
+    return caught.value
+
+
+def put_kb(double: AgentsServer, body: bytes, *, path: str = "/v1/knowledge", **headers: str) -> httpx.Response:
+    merged = {**KB_HEADERS, **headers}
+    return httpx.put(f"{double.url}{path}", content=body, headers={k: v for k, v in merged.items() if v}, timeout=10)
+
+
+def test_the_kb_marker_is_read_from_the_text_of_a_document() -> None:
+    assert parse_kb_marker("[[kb:unavailable]]") == KbMarker("unavailable", None)
+    assert parse_kb_marker("Texto [[kb:rejected;times=2]] más texto") == KbMarker("rejected", 2)
+    assert parse_kb_marker("x\n[[kb:invalid_ack;times=999]]") == KbMarker("invalid_ack", 999)
+    assert parse_kb_marker("[[kb:unavailable]] y luego [[kb:rejected]]") == KbMarker(
+        "unavailable", None
+    )  # manda el primero
+    for text in [
+        "",
+        "sin marcador",
+        "[kb:unavailable]",
+        "[[kb:otro]]",
+        "[[kb:unavailable;times=1000]]",
+        "[[kb:unavailable;times=]]",
+    ]:
+        assert parse_kb_marker(text) is None, text
+
+
+def test_the_kb_snapshot_replaces_what_the_agent_had(double: AgentsServer) -> None:
+    first, second = kb_document("Uno"), kb_document("Dos")
+    assert kb_sync(double, kb_snapshot(1, first, second)) == KnowledgeAck(revision=1, documents=2)
+    assert double.knowledge is not None and {d.id for d in double.knowledge.documents} == {first.id, second.id}
+    assert kb_sync(double, kb_snapshot(2, first)) == KnowledgeAck(revision=2, documents=1)
+    assert [d.id for d in double.knowledge.documents] == [first.id]  # reemplazo total, no suma
+    assert kb_sync(double, kb_snapshot(3)) == KnowledgeAck(
+        revision=3, documents=0
+    )  # una instantánea vacía vacía al agente
+    assert double.knowledge.documents == []
+
+
+def test_the_same_revision_again_changes_nothing(double: AgentsServer) -> None:
+    snapshot = kb_snapshot(5, kb_document())
+    assert kb_sync(double, snapshot) == kb_sync(double, snapshot) == KnowledgeAck(revision=5, documents=1)
+    assert double.knowledge == snapshot
+
+
+def test_an_older_revision_is_a_409_and_is_not_applied(double: AgentsServer) -> None:
+    applied = kb_snapshot(7, kb_document("Vigente"))
+    kb_sync(double, applied)
+    error = kb_failure(double, kb_snapshot(6, kb_document("Vieja")))
+    assert error.http_status == 409 and is_stale_revision(error)
+    assert double.knowledge == applied
+    assert kb_sync(double, kb_snapshot(8)) == KnowledgeAck(revision=8, documents=0)  # una mayor sí
+
+
+@pytest.mark.parametrize(
+    ("marker", "status", "code"),
+    [
+        ("[[kb:unavailable]]", 503, "agents_unavailable"),
+        ("[[kb:rejected]]", 400, "agents_rejected"),
+        ("[[kb:invalid_ack]]", 200, "agents_invalid_response"),
+    ],
+)
+def test_a_marker_makes_the_agent_fail_the_way_the_web_will_classify(
+    double: AgentsServer, marker: str, status: int, code: str
+) -> None:
+    before = kb_snapshot(1, kb_document("Bien"))
+    kb_sync(double, before)
+    error = kb_failure(double, kb_snapshot(2, kb_document(f"Con {marker}")))
+    assert error.http_status == status
+    assert sync_error_code(error) == code
+    assert double.knowledge == before  # un fallo no aplica nada
+
+
+def test_with_two_different_markers_the_first_document_of_the_snapshot_decides(double: AgentsServer) -> None:
+    rejected, unavailable = kb_document("[[kb:rejected]]"), kb_document("[[kb:unavailable]]")
+    assert kb_failure(double, kb_snapshot(1, rejected, unavailable)).http_status == 400
+    assert kb_failure(double, kb_snapshot(2, unavailable, rejected)).http_status == 503
+
+
+def test_a_failure_with_times_ends_after_that_many_attempts_with_that_document(double: AgentsServer) -> None:
+    flaky = kb_document("Texto [[kb:unavailable;times=2]]")
+    snapshot = kb_snapshot(1, flaky)
+    assert kb_failure(double, snapshot).http_status == 503
+    assert kb_failure(double, snapshot).http_status == 503
+    assert kb_sync(double, snapshot) == KnowledgeAck(revision=1, documents=1)  # «Reintentar» recupera al agente
+    assert kb_sync(double, snapshot) == KnowledgeAck(revision=1, documents=1)  # y se queda así
+    assert double.knowledge == snapshot
+
+
+def test_without_times_every_attempt_fails_until_the_document_leaves(double: AgentsServer) -> None:
+    broken, fine = kb_document("[[kb:rejected]]"), kb_document("Bien")
+    for revision in (1, 2, 3):
+        assert kb_failure(double, kb_snapshot(revision, fine, broken)).http_status == 400
+    assert kb_sync(double, kb_snapshot(4, fine)) == KnowledgeAck(
+        revision=4, documents=1
+    )  # retirado el documento, vuelve a aceptar
+
+
+def test_the_attempts_are_counted_per_document_not_per_server(double: AgentsServer) -> None:
+    a, b = kb_document("[[kb:unavailable;times=1]]"), kb_document("[[kb:unavailable;times=1]]")
+    assert kb_failure(double, kb_snapshot(1, a)).http_status == 503  # el primer intento de a
+    assert (
+        kb_failure(double, kb_snapshot(2, b)).http_status == 503
+    )  # el primero de b: su contador es el suyo, no el de a
+    assert kb_sync(double, kb_snapshot(3, a)) == KnowledgeAck(revision=3, documents=1)  # el segundo de a ya no falla
+    assert kb_sync(double, kb_snapshot(4, a, b)) == KnowledgeAck(
+        revision=4, documents=2
+    )  # ni el segundo de b: cada uno tenía un fallo
+
+
+def test_the_kb_needs_the_key_the_contract_version_and_the_request_id(double: AgentsServer) -> None:
+    body = kb_snapshot(1, kb_document()).model_dump_json().encode()
+    assert put_kb(double, body).status_code == 200
+    assert put_kb(double, body, Authorization="Bearer otra-clave").status_code == 401
+    assert put_kb(double, body, Authorization="").status_code == 401
+    assert put_kb(double, body, **{"X-Cuadre-Contract-Version": "2"}).status_code == 400
+    assert put_kb(double, body, **{"X-Request-Id": ""}).status_code == 400
+    with pytest.raises(AgentsError) as caught:
+        HttpAgentsClient(double.url, "otra-clave").sync_knowledge(kb_snapshot(9), request_id="r")
+    assert caught.value.http_status == 401
+
+
+def test_the_kb_takes_no_user_token(double: AgentsServer) -> None:
+    body = kb_snapshot(1).model_dump_json().encode()
+    assert put_kb(double, body, **{"X-User-Token": "token-mcp-sintetico"}).status_code == 400
+
+
+def test_a_kb_body_that_breaks_the_contract_is_rejected(double: AgentsServer) -> None:
+    valid = json.loads(kb_snapshot(1, kb_document()).model_dump_json())
+    repeated = uuid4()
+    bodies = [
+        b"",
+        b"no es json",
+        b"{}",
+        json.dumps({**valid, "revision": -1}).encode(),
+        json.dumps({**valid, "documents": [{**valid["documents"][0], "title": ""}]}).encode(),
+        json.dumps({**valid, "documents": [{**valid["documents"][0], "id": "no-uuid"}]}).encode(),
+        json.dumps(
+            {
+                "revision": 1,
+                "documents": [
+                    {**valid["documents"][0], "id": str(repeated)},
+                    {**valid["documents"][0], "id": str(repeated)},
+                ],
+            }
+        ).encode(),
+    ]
+    for body in bodies:
+        assert put_kb(double, body).status_code == 400, body[:60]
+    assert double.knowledge is None  # nada de lo rechazado se aplicó
+    # Los campos que el contrato no conoce se ignoran (se pueden añadir opcionales en una 1.x sin romper a nadie).
+    assert put_kb(double, json.dumps({**valid, "extra": True}).encode()).status_code == 200
+
+
+def test_only_put_v1_knowledge_exists(double: AgentsServer) -> None:
+    body = kb_snapshot(1).model_dump_json().encode()
+    assert put_kb(double, body, path="/v1/otra").status_code == 404
+    assert httpx.post(f"{double.url}/v1/knowledge", content=body, headers=KB_HEADERS, timeout=10).status_code == 404
+    assert httpx.get(f"{double.url}/v1/knowledge", headers=KB_HEADERS, timeout=10).status_code == 404
+
+
+def test_a_snapshot_bigger_than_any_other_request_is_accepted(double: AgentsServer) -> None:
+    documents = [kb_document("a" * 50_000) for _ in range(6)]
+    body = kb_snapshot(1, *documents).model_dump_json().encode()
+    assert len(body) > 262_144  # más que el tope de un chat
+    assert put_kb(double, body).status_code == 200
+
+
+def test_the_kb_writes_nothing_about_the_documents(double: AgentsServer, capfd: pytest.CaptureFixture[str]) -> None:
+    secret = KnowledgeDocument(
+        id=uuid4(),
+        version=1,
+        kind=KnowledgeKind.official,
+        title="TITULO-SECRETO-DE-PRUEBA",
+        publisher="ORGANISMO-SECRETO",
+        url="https://www.ejemplo.test/URL-SECRETA",
+        body="TEXTO-SECRETO-DE-PRUEBA [[kb:unavailable;times=1]]",
+    )
+    kb_failure(double, kb_snapshot(1, secret))
+    kb_sync(double, kb_snapshot(1, secret))
+    out, err = capfd.readouterr()
+    for text in ("TITULO-SECRETO", "ORGANISMO-SECRETO", "URL-SECRETA", "TEXTO-SECRETO", "kb:unavailable"):
+        assert text not in out + err
+
+
+# La misma batería contra el simulado y contra el servidor: ante lo mismo, hacen lo mismo (AC-24).
+
+
+@pytest.fixture(params=["fake", "http"])
+def agent(request: pytest.FixtureRequest) -> Iterator[tuple[AgentsClient, Callable[[], KnowledgeSnapshot | None]]]:
+    if request.param == "fake":
+        fake = FakeAgentsClient()
+        yield fake, lambda: fake.knowledge_applied
+    else:
+        server = AgentsServer(0, API_KEY)
+        Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        yield HttpAgentsClient(server.url, API_KEY), lambda: server.knowledge
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_fake_and_the_e2e_server_apply_and_replace_alike(
+    agent: tuple[AgentsClient, Callable[[], KnowledgeSnapshot | None]],
+) -> None:
+    client, applied = agent
+    a, b = kb_document("Uno"), kb_document("Dos")
+    assert client.sync_knowledge(kb_snapshot(1, a, b), request_id="r") == KnowledgeAck(revision=1, documents=2)
+    assert client.sync_knowledge(kb_snapshot(1, a, b), request_id="r") == KnowledgeAck(revision=1, documents=2)
+    assert client.sync_knowledge(kb_snapshot(2, a), request_id="r") == KnowledgeAck(revision=2, documents=1)
+    snapshot = applied()
+    assert snapshot is not None and [d.id for d in snapshot.documents] == [a.id]
+    assert client.sync_knowledge(kb_snapshot(3), request_id="r") == KnowledgeAck(revision=3, documents=0)
+
+
+def test_the_fake_and_the_e2e_server_reject_an_older_revision_alike(
+    agent: tuple[AgentsClient, Callable[[], KnowledgeSnapshot | None]],
+) -> None:
+    client, applied = agent
+    client.sync_knowledge(kb_snapshot(4, kb_document()), request_id="r")
+    with pytest.raises(AgentsError) as caught:
+        client.sync_knowledge(kb_snapshot(3), request_id="r")
+    assert is_stale_revision(caught.value)
+    assert (
+        sync_error_code(caught.value) == "agents_unavailable"
+    )  # no es un fallo que se guarde: la web lo reconoce antes
+    snapshot = applied()
+    assert snapshot is not None and snapshot.revision == 4

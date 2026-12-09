@@ -33,6 +33,20 @@ cita con `http:` en vez de `https:`), `plain` (una respuesta que termina en `sto
 ningún ejemplo del contrato es así) y `http_unavailable` (503 ANTES del primer frame; el cliente solo reintenta 429 y 502). Sin marcador o con un
 nombre desconocido, 400 `invalid_request`. Exige `mcp_url` nulo y ningún `X-User-Token` hasta que SPEC-W-011 dé herramientas al chat. No escribe
 nada del mensaje.
+
+Base de conocimiento (SPEC-W-015 hito 7): `PUT /v1/knowledge` habla C4 (1.2.0) como el agente real y **se porta como el simulado**
+(`FakeAgentsClient`): aplica la instantánea entera (reemplazo total), repetir la misma revisión no cambia nada y una revisión
+menor que la aplicada recibe `409 invalid_request` sin aplicarse. **Cada prueba decide si el agente falla con un marcador en el
+texto de un documento de la instantánea** (el administrador escribe ese texto: es sintético, T2-12):
+
+    [[kb:unavailable[;times=N]]]    503 (el cliente solo reintenta 429, 502 y conexión rechazada: un intento por petición)
+    [[kb:rejected[;times=N]]]       400: el agente dice que la instantánea no vale
+    [[kb:invalid_ack[;times=N]]]    200 con un `documents` que no es el enviado: respuesta no válida
+
+`times` = cuántos intentos que lleven ese documento fallan antes de que se aplique (sin él, todos). El contador es **por id de
+documento**: «Reintentar» recupera al agente sin tocar el servidor. Como el agente real, exige `Authorization: Bearer`,
+`X-Cuadre-Contract-Version: 1` y `X-Request-Id`, no admite `X-User-Token` (no es una petición de ninguna persona), valida el cuerpo
+con `KnowledgeSnapshot` y no admite `id` repetidos. No escribe ni el texto, ni los títulos, ni las URLs.
 """
 
 import argparse
@@ -52,7 +66,7 @@ import httpx2 as httpx
 from pydantic import ValidationError
 
 from cuadre.agents.fake import CHAT_MARKER
-from cuadre_contracts import ChatRequest, ChatStreamFrame, ExtractRequest
+from cuadre_contracts import ChatRequest, ChatStreamFrame, ExtractRequest, KnowledgeAck, KnowledgeSnapshot
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "contracts" / "examples" / "extract"
 CHAT_EXAMPLES = Path(__file__).resolve().parents[3] / "contracts" / "examples" / "chat"
@@ -62,6 +76,10 @@ MAX_PACE_MS = 5_000
 MAX_REQUEST_BYTES = 65_536
 MAX_CHAT_REQUEST_BYTES = 262_144  # el historial va entero en cada petición de chat
 MAX_DOCUMENT_BYTES = 1_048_576  # los archivos del E2E son de unos cientos de bytes; el marcador está al principio
+MAX_KNOWLEDGE_REQUEST_BYTES = (
+    16_777_216  # 200 documentos de 50.000 caracteres caben de sobra; más es una instantánea desmesurada
+)
+STALE_REVISION_STATUS = 409  # contrato 1.2.0: el agente ya tiene aplicada una revisión mayor
 
 # Estado HTTP con el que el servicio real responde cada error (contracts/agents-api/v1/openapi.yaml).
 STATUS_OF_ERROR = {
@@ -105,6 +123,25 @@ def fixture_reply(name: str) -> tuple[int, bytes] | None:
 
 def error_body(code: str, message: str) -> bytes:
     return json.dumps({"code": code, "message": message, "trace_id": "trc_e2e"}, ensure_ascii=False).encode()
+
+
+# --- Base de conocimiento (C4) --------------------------------------------------------------------------------------------
+
+KB_MARKER = re.compile(r"\[\[kb:(unavailable|rejected|invalid_ack)(?:;times=(\d{1,3}))?\]\]")
+
+
+@dataclass(frozen=True)
+class KbMarker:
+    kind: str  # unavailable | rejected | invalid_ack
+    times: int | None  # cuántos intentos fallan; None = todos
+
+
+def parse_kb_marker(text: str) -> KbMarker | None:
+    """El primer marcador `[[kb:…]]` del texto de un documento, o `None`."""
+    found = KB_MARKER.search(text)
+    if found is None:
+        return None
+    return KbMarker(found.group(1), int(found.group(2)) if found.group(2) else None)
 
 
 # --- Chat -----------------------------------------------------------------------------------------------------------------
@@ -204,6 +241,8 @@ class AgentsServer(ThreadingHTTPServer):
         self.fetch_timeout_s = fetch_timeout_s
         self._reads: dict[str, int] = {}
         self._chats: dict[str, int] = {}
+        self._kb_attempts: dict[str, int] = {}
+        self.knowledge: KnowledgeSnapshot | None = None  # la última instantánea aplicada (reemplazo total)
         self.chat_events_sent = 0  # para las pruebas: un cliente que se va debe cortar la respuesta
         self._lock = threading.Lock()
 
@@ -220,6 +259,34 @@ class AgentsServer(ThreadingHTTPServer):
             turn = self._chats.get(conversation_id, 0)
             self._chats[conversation_id] = turn + 1
             return turn
+
+    def apply_knowledge(self, snapshot: KnowledgeSnapshot) -> tuple[int, bytes]:
+        """Lo que hace el agente con una instantánea: `409` si es más vieja que la aplicada, el fallo que pida un marcador o aplicarla."""
+        with self._lock:
+            applied = self.knowledge
+            if applied is not None and snapshot.revision < applied.revision:
+                return STALE_REVISION_STATUS, error_body("invalid_request", "Hay aplicada una revisión más reciente.")
+            failure: str | None = None
+            for document in snapshot.documents:
+                marker = parse_kb_marker(document.body)
+                if marker is None:
+                    continue
+                attempt = self._kb_attempts.get(str(document.id), 0) + 1
+                self._kb_attempts[str(document.id)] = attempt
+                if failure is None and (marker.times is None or attempt <= marker.times):
+                    failure = marker.kind
+            if failure == "unavailable":
+                return 503, error_body("upstream_error", "El servicio de agentes no está disponible.")
+            if failure == "rejected":
+                return 400, error_body("invalid_request", "La instantánea no es válida.")
+            if failure == "invalid_ack":  # 200, pero con un número de documentos que no es el enviado
+                return 200, KnowledgeAck(
+                    revision=snapshot.revision, documents=len(snapshot.documents) + 1
+                ).model_dump_json().encode()
+            self.knowledge = snapshot.model_copy(deep=True)
+            return 200, KnowledgeAck(
+                revision=snapshot.revision, documents=len(snapshot.documents)
+            ).model_dump_json().encode()
 
     def count_chat_event(self) -> None:
         with self._lock:
@@ -251,6 +318,33 @@ class _Handler(BaseHTTPRequestHandler):
             self._chat(body)
         else:
             self._send(404, error_body("invalid_request", "Ruta desconocida."))
+
+    def do_PUT(self) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(min(length, MAX_KNOWLEDGE_REQUEST_BYTES + 1))
+        if self.path == "/v1/knowledge":
+            self._send(*self._knowledge(body))
+        else:
+            self._send(404, error_body("invalid_request", "Ruta desconocida."))
+
+    def _knowledge(self, body: bytes) -> tuple[int, bytes]:
+        rejected = self._rejected()
+        if rejected is not None:
+            return rejected
+        if self.headers.get("X-User-Token"):  # C4 no es una petición de ninguna persona
+            return 400, error_body("invalid_request", "Este agente de E2E no admite X-User-Token.")
+        try:
+            if len(body) > MAX_KNOWLEDGE_REQUEST_BYTES:
+                raise ValueError
+            snapshot = KnowledgeSnapshot.model_validate_json(body)
+        except (ValidationError, ValueError):
+            return 400, error_body(
+                "invalid_request", "La instantánea no cumple el contrato de la base de conocimiento."
+            )
+        ids = [document.id for document in snapshot.documents]
+        if len(set(ids)) != len(ids):
+            return 400, error_body("invalid_request", "La instantánea repite el id de algún documento.")
+        return self.server.apply_knowledge(snapshot)
 
     def _rejected(self) -> tuple[int, bytes] | None:
         """Lo que el agente real exige en toda petición: la clave, la versión del contrato y un identificador."""

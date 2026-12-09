@@ -70,10 +70,10 @@ test("navegación del gestor: Cartera activa", () => {
   assert.deepEqual(navFor("gestor"), [{ label: "Cartera", href: "/cartera" }]);
 });
 
-test("navegación del administrador: Cuentas activa y Base de conocimiento desactivada", () => {
+test("navegación del administrador: Cuentas y Base de conocimiento activas", () => {
   assert.deepEqual(navFor("admin"), [
     { label: "Cuentas", href: "/admin/cuentas" },
-    { label: "Base de conocimiento", href: null },
+    { label: "Base de conocimiento", href: "/admin/conocimiento" },
   ]);
 });
 

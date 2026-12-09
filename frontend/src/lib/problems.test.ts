@@ -241,3 +241,28 @@ test("invalid_note: solo los campos `body` y `entity` de la lista cerrada, y sol
   assert.equal(describeProblem({ status: 422, body: { ...body, code: "invalid_client" } }).noteFields, undefined);
   assert.equal(describeProblem({ status: 422, body: { code: "invalid_note", detail: "x" } }).noteFields, undefined);
 });
+
+test("invalid_kb_document: todos los campos del documento, de la lista cerrada, y solo con ese código", () => {
+  const body = {
+    code: "invalid_kb_document",
+    detail: "Revisa los datos del documento.",
+    fields: [
+      { field: "title", message: "El título es obligatorio." },
+      { field: "url", message: "La URL debe empezar por https." },
+      { field: "valid_as_of", message: "La vigencia no puede ser futura." },
+      { field: "owner_id", message: "No válido." },
+      { field: "body", message: "<b>x</b>" },
+      { field: "publisher", message: "" },
+      { field: "kind", message: "Elige el tipo." },
+    ],
+  };
+  assert.deepEqual(describeProblem({ status: 422, body }).kbFields, [
+    { field: "title", message: "El título es obligatorio." },
+    { field: "url", message: "La URL debe empezar por https." },
+    { field: "valid_as_of", message: "La vigencia no puede ser futura." },
+    { field: "kind", message: "Elige el tipo." },
+  ]);
+  assert.equal(describeProblem({ status: 500, body }).kbFields, undefined);
+  assert.equal(describeProblem({ status: 422, body: { ...body, code: "invalid_note" } }).kbFields, undefined);
+  assert.equal(describeProblem({ status: 422, body: { code: "invalid_kb_document", detail: "x" } }).kbFields, undefined);
+});

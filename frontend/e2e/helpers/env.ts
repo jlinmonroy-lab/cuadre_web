@@ -61,7 +61,7 @@ export const PEOPLE: Record<RoleKey, Person> = {
     home: "/admin",
     roleLabel: "Administrador",
     nav: ["Cuentas", "Base de conocimiento"],
-    enabledNav: ["Cuentas"], // SPEC-W-015: la base de conocimiento se activa con el hito 6
+    enabledNav: ["Cuentas", "Base de conocimiento"], // SPEC-W-015 (hitos 5 y 6)
   },
 };
 

@@ -25,8 +25,6 @@ export function roleLabel(role: Role): string {
 /** `href: null` = apartado futuro: se muestra desactivado con «Próximamente». */
 export type NavItem = { label: string; href: string | null };
 
-const FUTURE = (label: string): NavItem => ({ label, href: null });
-
 export function navFor(role: Role): NavItem[] {
   switch (role) {
     case "usuario":
@@ -45,8 +43,11 @@ export function navFor(role: Role): NavItem[] {
     case "gestor":
       return [{ label: "Cartera", href: HOME.gestor }];
     case "admin":
-      // SPEC-W-015: «Cuentas» (hito 5); «Base de conocimiento» llega con el hito 6. `/admin/**` ya es del administrador por colgar de su portada.
-      return [{ label: "Cuentas", href: "/admin/cuentas" }, FUTURE("Base de conocimiento")];
+      // SPEC-W-015: «Cuentas» (hito 5) y «Base de conocimiento» (hito 6). `/admin/**` ya es del administrador por colgar de su portada.
+      return [
+        { label: "Cuentas", href: "/admin/cuentas" },
+        { label: "Base de conocimiento", href: "/admin/conocimiento" },
+      ];
   }
 }
 

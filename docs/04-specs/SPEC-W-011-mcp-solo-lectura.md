@@ -1,0 +1,285 @@
+---
+tipo: spec
+id: SPEC-W-011
+titulo: Servidor MCP de solo lectura y token acotado
+estado: propuesta
+prioridad: must
+riesgo: medio
+historias: [US-002]
+requisitos: [RF-016]
+nfr: [NFR-06, NFR-11]
+restricciones: [RES-01, RES-02, RES-05, RES-06, RES-07]
+adr: [0003, 0005, 0011, 0012, 0013, 0015, 0016]
+depende_de: [SPEC-W-004, SPEC-W-007, SPEC-W-008, SPEC-W-009, SPEC-W-012, SPEC-W-013]
+bloquea: [SPEC-W-016]
+fecha: 2026-12-09
+---
+
+# SPEC-W-011 · Servidor MCP de solo lectura y token acotado
+
+> La web **emite un token derivado de 5 minutos por turno de chat** y **sirve un servidor MCP de solo lectura** (`POST /mcp`, JSON-RPC sin sesión, dentro del propio FastAPI) con las **cinco herramientas del contrato C3** (`buscar_facturas`, `resumen_mes`, `resumen_anio`, `borrador_trimestre`, `gastos_por_categoria`). El agente de `cuadre-agents` las llama con ese token; la web ejecuta cada una en una **transacción `READ ONLY` con la identidad de la persona** (la RLS decide), relee su rol y su estado en cada llamada, **audita** cada lectura sin guardar lo devuelto y entrega **cifras ya calculadas** por las mismas reglas que las pantallas. Solo el rol `usuario` recibe herramientas. Sin esta spec el chatbot sigue sin poder responder con los datos de la persona (US-002).
+
+## 1. Contexto
+
+**Situación de partida.**
+- El chat (W-004, `hecha`) envía `mcp_url: null` y nunca un token (`backend/src/cuadre/chat/rules.py`, `build_request`; `chat/service.py`, la llamada a `stream_chat` sin `user_token`). El contrato C2 1.1.0 ya prevé `X-User-Token` solo si `mcp_url` no es nulo, y `AgentsClient.stream_chat(request, *, request_id, user_token=None)` con `check_user_token` ya lo exige en pareja. El servidor de agentes de E2E exige hoy lo contrario (`mcp_url` nulo y sin `X-User-Token`).
+- El contrato C3 existe (`contracts/mcp/v1/`, `contracts/python/cuadre_contracts/mcp_tools.py`, `TOOLS`): cinco herramientas, importes `*_cents` enteros, `moneda: EUR`, `as_of`, `ambito` `nacional`, `ue`, `fuera_ue`, errores `invalid_params`, `no_data`, `unauthorized`, `internal`, como mucho 50 filas y fechas de `Europe/Madrid`. Solo hay un ejemplo de los cinco en `contracts/examples/mcp/`.
+- ADR-0013 fija el diseño: MCP en el propio FastAPI, JWT propio firmado con `MCP_TOKEN_SECRET` (ya reservado en `.env.example`), `iss=cuadre-web`, `aud=cuadre-mcp`, `scope=mcp:read`, `sub`, `conv`, `exp` ≤ 5 min, emitido por la web en cada petición de chat y reenviado por el agente como `Authorization: Bearer`; transacción `READ ONLY` con `SET LOCAL ROLE authenticated`; solo el rol `usuario`; auditoría sin el contenido devuelto. ADR-0016: sin estado y sin trabajo tras la respuesta. ADR-0015: la base de datos se llama con `run_in_threadpool`.
+- Ya existen las piezas de datos: `QuarterService.modelo_303` y `modelo_130` (W-008, W-009), `MonthlyClosingService` (W-012), `reports` (W-013), `invoicing.repository.list_invoices` y `ExpenseService.list` (W-007, W-003), `clients/scope.py` (`to_mcp_scope`, sin usar todavía) y `db/session.py` `user_transaction`, que solo necesita el `sub` de la persona.
+
+**Qué falta.**
+1. Nada de `backend/src/cuadre/mcp/`, `backend/tests/mcp/` ni una guarda de frontera.
+2. `user_transaction` no tiene variante `READ ONLY`.
+3. Un emisor y un verificador del token (el verificador de Supabase solo admite ES256 y RS256 y no puede reutilizarse) y los ajustes `MCP_*` en `Settings`.
+4. **Lecturas que hoy no existen:** `buscar_facturas` pide rango de fechas, texto de cliente, estado de cobro, facturas y gastos juntos y totales sobre todas las coincidencias; `gastos_por_categoria` pide base, IVA y total por categoría y por mes, trimestre o año (hoy `CategoryTotal` solo da gasto y número); `resumen_anio` pide `por_cliente` de todo el año (hoy solo hay por mes).
+5. **Desajustes entre el contrato y lo que produce el backend**, que resuelve un único módulo de adaptadores: `estado` `cerrado` y `en_curso` frente a `closed`, `in_progress` y `pending`; `borrador_trimestre` con `casillas`, `facturas` y `resultado_tipo` frente a `boxes`, `items` y `result_kind`; `resultado_cents` en valor absoluto frente a un resultado con signo; `plazo_presentacion`, `aviso`, `orientativo`, `as_of` y `moneda`, que no existen en los modelos; `numero` y `contraparte` de cada documento.
+6. Los servicios abren su propia transacción: el MCP necesita ejecutarlos dentro de **la suya**, de solo lectura.
+7. Una transacción `READ ONLY` no puede escribir, y `private.log_activity` solo lo ejecuta `service_role` y `app.log_gestor_read` rechaza al rol `usuario`: la auditoría que exige ADR-0013 necesita una función nueva y una transacción corta aparte.
+8. El chat no emite el token ni envía `mcp_url`; el servidor de agentes de E2E no admite ninguno de los dos.
+
+**Decisiones de la persona (2026-12-09).** Transporte: **JSON-RPC propio dentro de FastAPI**, sin el SDK `mcp` (D-01). Auditoría: **falla cerrado** (D-10). E2E: **el servidor de agentes de E2E llama de verdad a `/mcp`** con el token recibido (D-13). El resto de decisiones de la tabla están pendientes de visto bueno antes del hito 2.
+
+**Decisiones vigentes** (no se reabren): ADR-0013 (token derivado, solo `usuario`, `READ ONLY`, auditoría), ADR-0012 (el token del agente es derivado y acotado, nunca la service key ni el JWT de Supabase; la respuesta del agente es dato no confiable; los tokens no se escriben en registros), ADR-0005 (el rol sale de `profiles.role`, nunca de claims), ADR-0016 (sin estado), CONF-001 (a) y D3 (el gestor y el administrador no reciben herramientas de datos), RES-01 (el modelo nunca suma ni calcula impuestos), RES-02 (sin `float`).
+
+**Decisiones que propone esta spec** (la persona las confirma o corrige antes del hito 2):
+
+| ID | Decisión | Alternativa y coste |
+|---|---|---|
+| D-01 | **JSON-RPC propio, sin estado** *(decidida)*: `POST /mcp` con `initialize`, `notifications/initialized` (202 sin cuerpo), `ping`, `tools/list` y `tools/call`; respuestas JSON, nunca SSE; sin `Mcp-Session-Id`; sin lotes; `GET` y `DELETE` dan 405; el cuerpo, `application/json` y como mucho 64 KB. Se prueba con un cliente MCP de pruebas que sigue el protocolo, no solo con peticiones a mano | El SDK `mcp` en modo sin estado: menos código de protocolo, pero una dependencia con muchas transitivas (hay que comprobar que ninguna choque con `test_no_llm_sdk`), una sub-aplicación que escapa de la guarda de `operation_id` y un comportamiento en Vercel sin verificar |
+| D-02 | **Token**: JWT HS256 firmado con `MCP_TOKEN_SECRET` (al menos 32 bytes), claims `iss=cuadre-web`, `aud=cuadre-mcp`, `scope=mcp:read`, `sub` (el id de la persona), `conv` (la conversación), `iat` y `exp = iat + 300 s`; holgura de reloj de 5 s al verificar. Lo emite `ChatService` una vez por turno; `conv` se registra en la auditoría y **no** se comprueba contra la base de datos; `MCP_TOKEN_SECRET_PREVIOUS`, opcional, permite rotar el secreto sin cortar los turnos en vuelo | ES256 con par de claves: el agente no necesita verificar nada (solo presenta el token) y una clave simétrica es suficiente; 5 min exactos es el máximo de ADR-0013 y un turno largo no debe quedarse sin herramientas a mitad (P-01) |
+| D-03 | **Verificación estricta** en un módulo propio (el de Supabase queda intacto): solo HS256 (rechaza `none`, ES256, RS256 y el JWT de Supabase), `iss`, `aud` y `scope` exactos, `sub` UUID y `exp` vigente. **El rol y el estado se releen de la base de datos en cada llamada** (`private.app_role()`, que da nulo a una cuenta suspendida): solo `usuario` activo; una cuenta degradada o suspendida con un token aún vivo no obtiene datos | Confiar en el rol que llevaba el token al emitirlo: deja una ventana de hasta 5 minutos tras una suspensión |
+| D-04 | **Configuración**: `MCP_PUBLIC_URL` (la URL pública de `/mcp`; `https` fuera de local), `MCP_TOKEN_SECRET` y `MCP_TOKEN_SECRET_PREVIOUS`. Sin `MCP_PUBLIC_URL` y secreto el chat funciona como hoy (`mcp_url: null`, sin token); con la URL y sin secreto de al menos 32 bytes la aplicación no arranca. `.env.example` y `npm run env:local` lo recogen | Una URL calculada de la petición entrante: detrás de un proxy o de Vercel no es fiable |
+| D-05 | **Transacción de solo lectura**: `user_transaction(pool, user_id, claims=None, *, read_only=False)` ejecuta `SET TRANSACTION READ ONLY` antes de cualquier consulta. Solo `sub` y `role` llegan a la base de datos: **no se reenvían las claims del token MCP** (`user_transaction` las fusiona y `aud=cuadre-mcp` pisaría `authenticated`). Todo el trabajo de una herramienta va en una sola transacción | Una conexión con un rol de solo lectura distinto: otro rol y otras políticas que mantener, y la RLS ya identifica a la persona |
+| D-06 | **Sin duplicar reglas fiscales ni contables**: la capa MCP llama a las reglas puras y a los repositorios existentes dentro de su transacción y **adapta** la salida en `cuadre/mcp/adapters.py` (puro, con reloj inyectado). Los servicios que hoy abren su propia transacción ganan una variante que recibe la conexión (`*_on(conn, ...)`), sin cambiar su comportamiento ni sus rutas. Lo que no existe se escribe como lectura nueva (`cuadre/mcp/repository.py`, SQL explícito) | Llamar a las rutas HTTP desde dentro: dobles permisos, dobles transacciones y la respuesta de una pantalla (con IBAN, domicilios) como entrada |
+| D-07 | **Límites**: como mucho 50 filas por llamada (`limite` entre 1 y 50, por defecto 20), `truncado` si hay más coincidencias y totales siempre sobre **todas**; los topes de documentos ya existentes (`QUARTER_MAX_DOCUMENTS`, `YEAR_MAX_DOCUMENTS`, `CLOSING_MAX_DOCUMENTS`) se traducen a `invalid_params` con un texto en español; cada respuesta cabe de sobra en el contexto de un modelo | Paginar con cursor: el modelo no debe recorrer páginas ni sumarlas (RES-01) |
+| D-08 | **Mapeos al contrato**, todos en `adapters.py`: ámbito con `to_mcp_scope`; `estado` de un mes: `closed` es `cerrado`, `in_progress` y `pending` son `en_curso`; `resultado_cents` en valor absoluto y `resultado_tipo`: `a_ingresar`, `a_compensar` y `cero` (`a_cero` y `sin_actividad` son `cero`); `orientativo: true` y `aviso` con los textos fijos de `tax/limits.py`; `plazo_presentacion` es el plazo del modelo; `as_of` es el instante UTC del reloj inyectado; `moneda` siempre `EUR`; `contraparte` es el nombre del cliente o del proveedor y nunca su NIF, domicilio ni IBAN | Cambiar el contrato para que coincida con el backend: lo leen modelos y otro repositorio; adaptar es más barato |
+| D-09 | **Vacío y error**: `no_data` solo cuando el periodo pedido no tiene **ningún** documento (resumen del mes, del año y gastos por categoría); un trimestre sin actividad es un borrador con resultado `cero`; una búsqueda sin coincidencias devuelve la lista vacía sin error; un periodo futuro, fuera de 2000 a 2100, un `mes` con `trimestre` o parámetros incoherentes (`desde` posterior a `hasta`, `ambito` o `estado_cobro` con `tipo=gasto`) son `invalid_params` (P-02) | `no_data` también en la búsqueda vacía: obliga al modelo a tratar «cero resultados» como un fallo |
+| D-10 | **Auditoría que falla cerrado** *(decidida)*: función nueva `app.log_agent_read(p_tool, p_params, p_conversation, p_duration_ms, p_ok)` (`SECURITY DEFINER`, `search_path = ''`, exige el rol `usuario` activo) que escribe en `activity_log` la acción `agent.tool_called` con categoría `data`, actor y dueño la misma persona; la herramienta, de la lista de las cinco; parámetros solo de una lista cerrada de claves con su tipo, y **del texto de `cliente` solo si lo había (`tiene_cliente`), nunca el texto**; duración y resultado; **nunca lo devuelto**. Va en una transacción corta aparte, **después de leer y antes de responder: si falla, la herramienta responde `internal` y no entrega datos**. La categoría es `data` y no `access` para que no aparezca en «Qué ha consultado tu gestor» (`gestor/reads.py` lista las del dueño con categoría `access`) | Falla abierto: más disponible, pero lecturas del agente sin rastro; auditar dentro de la transacción de lectura: no puede, es de solo lectura |
+| D-11 | **`/mcp` fuera de OpenAPI** (`include_in_schema=False`): su esquema es el contrato C3 y OpenAPI no lo describe bien (ADR-0011). Una guarda propia (`test_mcp_boundary.py`) sustituye a `test_operation_ids` y `test_openapi_drift` para esta ruta. Estados HTTP: `401` con `WWW-Authenticate: Bearer` si falta, está mal formado o no pasa la verificación del token; `403` si la cuenta no es `usuario` activo o si la petición lleva cabecera `Origin` (el agente llama de servidor a servidor, y un navegador nunca debe llegar aquí); `405`, `413`, `415` como en D-01. `Cache-Control: private, no-store` | Meterla en OpenAPI: ensucia el cliente generado del frontend con una ruta que no usa y un cuerpo que no es REST |
+| D-12 | **Cableado del chat**: `build_request` recibe el `mcp_url` configurado y `ChatService` emite el token por turno **después de leer el contexto y antes de `stream_chat`**, y lo pasa como `user_token`. El token no se guarda en la base de datos, no se registra y no sale en ningún evento SSE ni en el historial. Solo el rol `usuario` chatea (W-004 D-01), así que ningún otro rol recibe token | Emitir al abrir la conversación: un token de 5 minutos no cubre una conversación |
+| D-13 | **El agente de E2E llama de verdad a `/mcp`** *(decidida)*: acepta `mcp_url` y `X-User-Token` en pareja (como dice C2 1.1.0) y, con un marcador `[tool:<nombre>;clave=valor;...]` en el último mensaje, hace `initialize`, `tools/list` y `tools/call` con el token como `Authorization: Bearer`, emite los eventos `tool_call` y una respuesta con el resultado del servidor, y falla con un error del agente si `/mcp` responde 401, 403 o un error de herramienta. Misma disciplina que `[fixture:...]`: sintético, con tope y sin escribir el mensaje | Un agente de E2E que no llama: la cadena completa quedaría sin probar hasta que cuadre-agents la ejerza |
+| D-14 | **Ejemplos del contrato**: se añaden los que faltan en `contracts/examples/mcp/` (uno por herramienta y uno de error), generados con cifras del trimestre y mes sintéticos de B.1; se validan con `validate_examples.py`. **Sin subir la versión del contrato**: ningún esquema cambia. Se anota en `CHANGELOG.md` | Subir a 1.3.0: obligaría a cuadre-agents a una versión nueva sin que cambie nada de lo que lee |
+| D-15 | **Respuesta de una herramienta**: un resultado MCP con `content` (un bloque de texto con el JSON de la salida) y `structuredContent` (el mismo objeto), `isError: false`; un error de herramienta es `isError: true` con un `ToolError` del contrato en ambos sitios. Una herramienta desconocida, o `arguments` que no es un objeto, es un error JSON-RPC (`-32602`); los parámetros fuera de rango o de tipo equivocado son `invalid_params` **dentro del resultado**, para que el modelo pueda corregirlos | Todos los errores como JSON-RPC: el modelo no ve el motivo y no se corrige |
+
+**Preguntas abiertas** (se resuelven con el visto bueno de las decisiones):
+
+| ID | Pregunta | Estado |
+|---|---|---|
+| P-01 | ¿Basta un token de 300 s o conviene uno más corto (120 s)? Un turno de chat tiene el techo de la función (hasta 300 s, ADR-0016) y el agente reutiliza el token en todas las llamadas del turno | Propuesto: 300 s |
+| P-02 | ¿`no_data` o ceros cuando el mes o el año no tienen ningún documento? | Propuesto: `no_data` solo con periodo vacío (D-09) |
+| P-03 | La versión del protocolo MCP que acepta `initialize` y cómo la negocia el cliente de cuadre-agents | Propuesto: `2025-06-18` y `2025-03-26`; se confirma con un cliente real en el hito 4 |
+
+## 2. Objetivo
+
+Que el chatbot pueda **responder con los datos de la persona sin poder cambiarlos ni ver los de nadie más**: que la web emita un token de 5 minutos por turno, que un servidor MCP de solo lectura lo acepte y compruebe en cada llamada que la persona sigue siendo un `usuario` activo, que las cinco herramientas devuelvan **las mismas cifras que las pantallas** ya calculadas (el modelo no suma ni calcula impuestos) y sin IBAN, domicilios ni NIF de terceros, y que cada lectura del agente quede registrada sin guardar lo leído.
+
+## 3. Alcance explícito
+
+### 3.1 Base de datos
+- Una migración con `app.log_agent_read(p_tool text, p_params jsonb, p_conversation uuid, p_duration_ms integer, p_ok boolean) returns void` (D-10) y su `grant execute` a `authenticated`; pruebas de SQL propias en `backend/tests/rls/`. No hay tablas nuevas, así que `rls_matrix.yaml` solo gana la expectativa de la lectura de `activity_log` por categoría `data`.
+
+### 3.2 Contrato
+- Los ejemplos que faltan en `contracts/examples/mcp/` (D-14) y una nota en `contracts/CHANGELOG.md`. `tools.json` no se toca (se genera y no cambia).
+
+### 3.3 Backend (FastAPI)
+- `Settings`: `mcp_public_url`, `mcp_token_secret`, `mcp_token_secret_previous`; `.env.example`.
+- `db/session.py`: `user_transaction(..., read_only=False)` (D-05).
+- Paquete `cuadre/mcp/`: `token.py` (emisor y verificador, puros, con reloj inyectado), `protocol.py` (análisis y construcción de JSON-RPC, puro), `adapters.py` (del backend al contrato, puro), `errors.py`, `repository.py` (lecturas nuevas, SQL explícito), `service.py` (orquesta: verifica, relee rol, abre la transacción, ejecuta, audita, responde) y la ruta `api/routes_mcp.py` (D-11).
+- Variantes `*_on(conn, ...)` de los servicios de trimestres, cierre mensual y reporte (D-06).
+- `chat/rules.py` y `chat/service.py` (D-12); ajustes de las pruebas de W-004 que fijan `mcp_url is None`.
+
+### 3.4 Frontend
+- Ninguno: «Consultando tus datos…» y el evento `tool_call` ya existen (W-004).
+
+### 3.5 Pruebas
+- `backend/tests/mcp/` (token, protocolo, adaptadores, autenticación, las cinco herramientas, RLS a través del MCP, auditoría), `backend/tests/rls/test_agent_audit.py`, `backend/tests/rules/test_mcp_boundary.py`, ajustes en `backend/tests/chat/` y `backend/tests/agents/test_e2e_server.py` (el agente de E2E, D-13) y `frontend/e2e/chat.spec.ts` (la cadena completa).
+
+## 4. Alcance excluido
+
+- **Límite de frecuencia** de las llamadas y el despliegue real de `/mcp` en Vercel (ADR-0016: una spec de despliegue).
+- **Herramientas de escritura** de cualquier tipo, y herramientas para el gestor o el administrador (D3, CONF-001 a): ningún otro rol recibe `mcp_url`.
+- **El agente real**, el corpus (DEP-03) y el contenido legal del aviso (CONF-003): son de `cuadre-agents`.
+- Un cliente MCP en la web, notificaciones de cambios de herramientas (`listChanged` es falso) y recursos o prompts MCP (solo herramientas).
+- Cambiar el contrato C3, C1, C2 o C4.
+
+## 5. Contrato de interfaces
+
+### 5.1 Reglas
+
+**Token** (D-02, D-03). Claims: `iss` = `cuadre-web`; `aud` = `cuadre-mcp`; `scope` = `mcp:read`; `sub` = id de la persona (UUID); `conv` = id de la conversación; `iat`; `exp` = `iat` + 300 s. Se rechaza todo lo demás: otro algoritmo (incluido `none`), el JWT de Supabase, otro `iss`, `aud` o `scope`, un `sub` que no sea UUID, un token caducado hace más de 5 s o emitido en el futuro. Con `MCP_TOKEN_SECRET_PREVIOUS` definido se acepta también lo firmado con él. El token nunca se escribe en un registro, un error, una traza ni la base de datos (NFR-11).
+
+**Protocolo** (D-01, D-15). `initialize` devuelve la versión negociada, `capabilities: {tools: {listChanged: false}}` y `serverInfo` (`cuadre-web` y la versión del contrato); `tools/list` devuelve las cinco herramientas con `name`, `title`, `description`, `inputSchema`, `outputSchema` y `annotations` tal como las genera `export_schemas.py` (idénticas a las de `tools.json`); `tools/call` valida los argumentos con el modelo de entrada del contrato, ejecuta y valida la salida con el de salida antes de responder.
+
+**Autorización por llamada** (D-03). Cada `tools/call` abre la transacción de solo lectura con el `sub` del token, comprueba `private.app_role()` igual a `usuario` y solo entonces ejecuta. Rol distinto, cuenta suspendida o sin perfil: `403` y no se ejecuta nada. La RLS hace el resto: una persona nunca lee filas de otra aunque el código se equivoque.
+
+**Reglas de cada herramienta** (D-06 a D-09). Importes en céntimos enteros; fechas como `AAAA-MM-DD` en `Europe/Madrid`; `as_of` en UTC; nunca IBAN, domicilios ni NIF.
+- `buscar_facturas`. `emitida` incluye las ordinarias y las rectificativas (estas, con importes negativos y `cobrada` nulo); `gasto` son los gastos registrados y no anulados (`ambito` nulo, `cobrada` nulo, `retencion_cents` cero, `contraparte` es el proveedor o «Sin proveedor»). `desde` y `hasta` son inclusivos y comparan la fecha de expedición o la del gasto. `cliente` busca el texto **literal** (`%`, `_`, comillas y barras no ensanchan la búsqueda) dentro del nombre. `ambito` y `estado_cobro` solo pueden coincidir con facturas emitidas ordinarias: con `tipo=todas` dejan fuera los gastos y las rectificativas, y con `tipo=gasto` son `invalid_params`. Orden: fecha descendente y luego id. `totales_emitidas` y `totales_gastos` son sobre todas las coincidencias y nulos si el `tipo` excluye esa clase.
+- `resumen_mes` y `resumen_anio`. Las cifras son las de la pantalla Contabilidad mensual y el reporte (W-012, W-013): ingresos por ámbito (base sin IVA), gastos deducibles, rendimiento, `por_cliente`, `acumulado_anio_cents` y `n_facturas`. `estado` es `cerrado` o `en_curso` en el mes y nulo en el año, igual que `mes`. El resumen anual suma los meses y agrega `por_cliente` por cliente y ámbito.
+- `borrador_trimestre`. Las cifras son las de la pantalla Trimestres (W-008, W-009): cada casilla con sus documentos (`id`, `tipo`, `numero`, `contraparte`; los totales no llevan documentos). `modelo` elige el 303, el 130 o ambos. `orientativo` es siempre verdadero.
+- `gastos_por_categoria`. Gastos registrados y no anulados por categoría, con su nombre en español; `base_cents`, `iva_cents` (la cuota de IVA soportado), `total_cents` y `n`; sin `mes` ni `trimestre`, el año completo.
+
+### 5.2 Base de datos
+
+```sql
+-- Anota que el agente leyó datos de la persona. Nunca lleva lo leído (D-10).
+create function app.log_agent_read(p_tool text, p_params jsonb, p_conversation uuid, p_duration_ms integer, p_ok boolean) returns void
+language plpgsql security definer set search_path = '';
+```
+
+Reglas: exige `private.app_role() = 'usuario'` y cuenta activa (`42501` si no); `p_tool` solo una de las cinco herramientas; `p_params` es un objeto cuyas claves son solo `tipo`, `desde`, `hasta`, `tiene_cliente`, `ambito`, `estado_cobro`, `limite`, `anio`, `mes`, `trimestre` y `modelo`, con tipo cadena corta, número o booleano (`invalid_read` si no); `p_duration_ms` entre 0 y 600.000; escribe con `private.log_activity('data', uid, 'usuario', uid, 'agent.tool_called', 'mcp_tool', p_tool, metadata)`, donde `metadata` lleva `params`, `conv`, `duration_ms` y `ok`. Ejecutable por `authenticated`; nadie más.
+
+### 5.3 API HTTP
+
+`POST /mcp`, JSON-RPC 2.0 con `Authorization: Bearer <token MCP>`. No lleva `operation_id` ni entra en OpenAPI (D-11).
+
+| Caso | Respuesta |
+|---|---|
+| Token ausente, mal formado o no válido | `401` con `WWW-Authenticate: Bearer`, `application/problem+json` con `code: unauthorized` |
+| Cuenta que no es `usuario` activo, o petición con `Origin` | `403` con `code: forbidden` |
+| `GET` o `DELETE` | `405` con `Allow: POST` |
+| Cuerpo mayor de 64 KB o `Content-Type` que no es JSON | `413` o `415` |
+| JSON mal formado, lote o petición no válida, método desconocido | JSON-RPC `-32700`, `-32600` o `-32601` |
+| Notificación (`notifications/initialized`) | `202` sin cuerpo |
+| Herramienta desconocida o `arguments` que no es un objeto | JSON-RPC `-32602` |
+| Parámetros no válidos, `no_data`, fallo interno o de auditoría | Resultado con `isError: true` y un `ToolError` (`invalid_params`, `no_data`, `internal`) |
+| Éxito | Resultado con `content`, `structuredContent` y `isError: false` |
+
+Todas llevan `Cache-Control: private, no-store`. Los registros llevan `request_id`, `user_id`, herramienta, código y duración, nunca el token ni los parámetros.
+
+### 5.4 Backend
+
+Módulos puros (`token`, `protocol`, `adapters`, `errors`) declarados como tales en `test_mcp_boundary.py`; solo `service.py` y `repository.py` tocan la base de datos (siempre vía `cuadre.db`); ni `cuadre.agents` importa `jwt` ni `cuadre.mcp` (el emisor vive fuera de `agents/`); nada de `cuadre.mcp` usa la service key. El servicio ejecuta la herramienta con `run_in_threadpool` (ADR-0015), no mantiene la conexión abierta más de lo que dura la lectura y abre una transacción de escritura distinta y corta solo para la auditoría.
+
+### 5.5 Chat
+
+`ChatService` emite el token con el id de la persona y el de la conversación y lo pasa a `stream_chat(..., user_token=token)`; `build_request` pone `mcp_url` en el `ChatRequest`. Sin `MCP_PUBLIC_URL` y secreto, ambos siguen nulos (D-04). El agente real recibe la pareja `mcp_url` y `X-User-Token` tal como define C2 1.1.0.
+
+## 6. Restricciones técnicas
+
+- **T-01** Sin SDK de MCP ni de modelos en este repositorio (ADR-0012); el servidor es código propio.
+- **T-02** Sin `float` en ninguna cifra (RES-02): enteros en céntimos y `Decimal` solo dentro de las reglas existentes.
+- **T-03** El modelo nunca suma ni calcula impuestos (RES-01): todo viene calculado por las reglas puras ya existentes y verificadas, no duplicadas.
+- **T-04** La service key no se usa en nada de `cuadre.mcp` ni en la emisión del token; las lecturas van con la identidad de la persona.
+- **T-05** Ni el token, ni los parámetros con texto libre, ni lo devuelto por una herramienta se escriben en un registro, una traza o la auditoría (NFR-11).
+- **T-06** Sin trabajo tras la respuesta ni procesos persistentes (ADR-0016): cada llamada es independiente y no hay sesión MCP.
+- **T-07** No se editan a mano `contracts/**/schemas/*.json`, `contracts/mcp/v1/tools.json`, `backend/openapi.json` ni `frontend/src/api/schema.d.ts`.
+- **T-08** Todo el trabajo de una herramienta se hace en una sola transacción de solo lectura; ninguna herramienta escribe, ni siquiera la auditoría, que va en otra.
+- **T-09** Datos solo sintéticos en pruebas y ejemplos; ningún secreto real en el repositorio (`MCP_TOKEN_SECRET` en `.env.example` es un marcador).
+- **T-10** Toda tabla nueva del esquema `public` activa y fuerza RLS y se registra en `rls_matrix.yaml`; esta spec no crea tablas.
+
+## 7. Criterios de aceptación (Given-When-Then)
+
+**AC-01 · Descubrimiento.** *Given* un token válido de una persona `usuario` activa; *When* llama a `initialize` y a `tools/list`; *Then* recibe la versión negociada, `listChanged: false`, ningún `Mcp-Session-Id` y las cinco herramientas, idénticas (nombre, título, descripción, esquemas de entrada y de salida y anotaciones) a las de `contracts/mcp/v1/tools.json`.
+
+**AC-02 · Token no válido.** *Given* un token caducado hace más de 5 s, con otra audiencia (incluido el JWT de Supabase), otro `scope`, otro `iss`, sin `sub` o con un `sub` que no es UUID, firmado con otro secreto, con algoritmo `none` o ES256, o sin cabecera `Authorization` o sin `Bearer`; *When* llama a cualquier método; *Then* `401` con `WWW-Authenticate` y sin ejecutar nada; y un token caducado hace 3 s todavía vale.
+
+**AC-03 · Rotación del secreto.** *Given* un token firmado con el secreto anterior; *When* `MCP_TOKEN_SECRET_PREVIOUS` está definido; *Then* se acepta; *When* no lo está, o el token lleva un secreto desconocido; *Then* `401`.
+
+**AC-04 · Rol y estado en cada llamada.** *Given* un token válido; *When* la cuenta es de un gestor o un administrador, está suspendida, o fue degradada o suspendida después de emitir el token; *Then* `403` y ninguna herramienta se ejecuta ni se audita.
+
+**AC-05 · Protocolo estricto.** *Given* un token válido; *When* la petición lleva `Origin`, es `GET` o `DELETE`, pesa más de 64 KB, no es `application/json`, es un lote, es JSON mal formado, un método desconocido o una herramienta desconocida; *Then* respectivamente `403`, `405`, `413`, `415`, `-32600`, `-32700`, `-32601` y `-32602`; y `notifications/initialized` da `202` sin cuerpo.
+
+**AC-06 · Solo lectura.** *Given* la transacción de una herramienta; *Then* es `READ ONLY` (un `INSERT` o un `UPDATE` dentro de ella falla), el rol es `authenticated` con la identidad del `sub`, y **no** lleva las claims del token MCP (`request.jwt.claims` no contiene `aud=cuadre-mcp`).
+
+**AC-07 · Aislamiento (NFR-06).** *Given* dos personas con datos propios; *When* cada una usa su token con las cinco herramientas; *Then* solo ve lo suyo y ninguna cifra, id, nombre o número del otro aparece en una respuesta; y un token de una persona sin datos recibe listas vacías o `no_data`, nunca los de otra.
+
+**AC-08 · `buscar_facturas`.** *Given* emitidas (ordinarias y rectificativas, de los tres ámbitos, cobradas y pendientes) y gastos; *When* se filtra por `tipo`, `desde` y `hasta` (inclusivos), `cliente` (texto literal, también con `%`, `_` y comillas), `ambito` y `estado_cobro`; *Then* salen las filas correctas ordenadas por fecha descendente, las rectificativas en negativo y con `cobrada` nulo, los gastos con `ambito` nulo, `limite` y `truncado` se respetan y `totales_emitidas` y `totales_gastos` suman **todas** las coincidencias.
+
+**AC-09 · `buscar_facturas`, casos límite.** *Given* parámetros incoherentes (`desde` posterior a `hasta`, `ambito` o `estado_cobro` con `tipo=gasto`, `limite` 51 o 0, fechas mal formadas); *Then* `invalid_params` con un texto en español; *Given* una búsqueda sin coincidencias; *Then* lista vacía, totales a cero y sin error.
+
+**AC-10 · `resumen_mes`.** *Given* un mes cerrado, uno en curso y uno terminado sin cerrar; *When* se pide; *Then* las cifras son idénticas a las de `GET /api/monthly-closings/{año}/{mes}` (`estado` `cerrado`, `en_curso` y `en_curso`), con `por_cliente`, `acumulado_anio_cents` y `n_facturas`; un mes futuro es `invalid_params` y un mes sin ningún documento es `no_data`.
+
+**AC-11 · `resumen_anio`.** *Given* un año con actividad en varios meses; *Then* los totales son los de `GET /api/monthly-closings` del año, `por_cliente` suma los meses por cliente y ámbito, y `mes` y `estado` son nulos.
+
+**AC-12 · `borrador_trimestre`.** *Given* los cinco trimestres simulados de W-008 B.1 y los cinco ejercicios de W-009 B.1; *When* se piden el 303, el 130 y ambos; *Then* cada casilla coincide al céntimo con `GET /api/tax/303` y `/api/tax/130`, con sus documentos (`id`, `tipo`, `numero`, `contraparte`), `resultado_cents` en valor absoluto con `resultado_tipo` correcto (`a_cero` y `sin_actividad` son `cero`), `plazo_presentacion`, `orientativo: true` y el aviso fijo.
+
+**AC-13 · `borrador_trimestre`, casos límite.** *Given* un trimestre futuro, un trimestre fuera de 1 a 4 o un trimestre por encima de `QUARTER_MAX_DOCUMENTS`; *Then* `invalid_params`; *Given* un trimestre sin actividad; *Then* un borrador con resultado `cero`, no un error.
+
+**AC-14 · `gastos_por_categoria`.** *Given* gastos de varias categorías, uno anulado y gastos sin factura; *When* se pide por mes, por trimestre y para el año completo; *Then* cada categoría lleva `base_cents`, `iva_cents`, `total_cents` y `n` correctos, con su nombre en español, `total` los suma, los anulados no cuentan, `mes` con `trimestre` es `invalid_params` y un periodo sin ningún gasto es `no_data`.
+
+**AC-15 · Salidas válidas y sin `float`.** *Given* cualquier respuesta correcta de las cinco herramientas; *Then* valida contra su modelo de salida del contrato, todos los importes son enteros (un test recorre la respuesta serializada), `moneda` es `EUR`, `as_of` es un instante UTC del reloj inyectado y las fechas son las de `Europe/Madrid` (un documento emitido a las 23:30 del 31 de diciembre cuenta en ese día).
+
+**AC-16 · Privacidad.** *Given* una persona con clientes con NIF y domicilio y un IBAN en su perfil; *Then* ninguna respuesta de ninguna herramienta contiene el IBAN, un domicilio ni un NIF de un tercero (se siembran con marcas únicas y se buscan en la respuesta serializada).
+
+**AC-17 · Errores de herramienta.** *Given* argumentos fuera de rango o de tipo equivocado; *Then* el resultado lleva `isError: true` con `invalid_params` y un texto en español que no repite el valor recibido; *Given* un fallo inesperado; *Then* `internal` sin traza ni ruta; en ningún caso hay un error HTTP 500 con cuerpo.
+
+**AC-18 · Auditoría sin contenido.** *Given* una llamada correcta a cualquiera de las cinco herramientas; *Then* `activity_log` recibe `agent.tool_called` (categoría `data`, actor y dueño la persona) con la herramienta, los parámetros de la lista cerrada, `conv`, `duration_ms` y `ok`; **no** contiene lo devuelto, ningún importe ni el texto de `cliente` (una búsqueda con una marca única no la deja en ninguna fila; solo `tiene_cliente`).
+
+**AC-19 · La auditoría falla cerrado.** *Given* una lectura correcta; *When* `app.log_agent_read` falla; *Then* la herramienta responde `internal`, el cuerpo no contiene datos y no queda ninguna fila de auditoría a medias.
+
+**AC-20 · La auditoría no se ve donde no debe.** *Given* lecturas del agente; *Then* no aparecen en «Qué ha consultado tu gestor» ni en la actividad del gestor o del administrador; y `app.log_agent_read` rechaza a un gestor, a un administrador y a una cuenta suspendida (`42501`) y rechaza una herramienta, una clave de `p_params` o un tipo fuera de la lista (`invalid_read`).
+
+**AC-21 · El chat emite el token (D-12).** *Given* `MCP_PUBLIC_URL` y secreto configurados; *When* una persona `usuario` envía un mensaje; *Then* el agente recibe `mcp_url` y `X-User-Token` en pareja, el token es válido para esa persona y esa conversación con `exp` a no más de 300 s, y no se guarda en la base de datos, ni en el historial, ni en un registro, ni en un evento SSE; sin la configuración, el turno es idéntico al de hoy (sin `mcp_url` ni token).
+
+**AC-22 · Otros roles.** *Given* un gestor o un administrador; *When* abren el chat; *Then* siguen recibiendo `403 forbidden` y no se emite ningún token para ellos.
+
+**AC-23 · Contrato.** *Given* los ejemplos nuevos de `contracts/examples/mcp/`; *Then* validan contra el esquema JSON y el modelo Pydantic, `export_schemas.py --check` y `validate_examples.py` terminan con código 0 y el `CHANGELOG.md` los anota sin cambiar la versión del contrato.
+
+**AC-24 · Cadena completa (D-13).** *Given* una cuenta con una factura emitida; *When* chatea con `[tool:resumen_mes;anio=...;mes=...]`; *Then* el servidor de agentes de E2E llama a `/mcp` con el token recibido, la pantalla enseña «Consultando tus datos…» y una respuesta que contiene la cifra del mes, y un `/mcp` que responde 401 o 403 al agente de E2E acaba en el error del chat que ya existe.
+
+**AC-25 · Guardas.** *Given* el código nuevo; *Then* `test_mcp_boundary.py` pasa (módulos puros declarados, solo `service` y `repository` tocan la base de datos, `cuadre.agents` no importa `jwt` ni `cuadre.mcp`), `test_service_key_scope`, `test_no_llm_sdk`, `test_vercel_compat`, `test_operation_ids` y `test_openapi_drift` siguen en verde y `backend/openapi.json` y `frontend/src/api/schema.d.ts` no cambian.
+
+## 8. Criterios de verificación ejecutables
+
+### 8.1 Requisitos previos
+Los de SPEC-W-015 §8.1: pila de Supabase en marcha, puertos 3100 (`E2E_WEB_PORT`), 8000 y 8765 libres, sin red y con datos sintéticos; memoria libre suficiente para los E2E (1 worker) y ninguna tarea mía anterior viva. `MCP_TOKEN_SECRET` y `MCP_PUBLIC_URL` definidos para las pruebas del chat y los E2E (valores sintéticos).
+
+### 8.2 Secuencia (desde la raíz; todos terminan con código 0)
+
+```powershell
+pip install -r contracts/requirements.txt ; pip install -e contracts/python ; pip install -e "backend[dev]"
+python contracts/tools/export_schemas.py --check ; python contracts/tools/validate_examples.py   # AC-23
+npx supabase db reset                                              # aplica la migración nueva
+pytest backend/tests/rls -m rls -q                                 # AC-18 a AC-20 y el resto de RLS
+pytest backend/tests/mcp backend/tests/chat backend/tests/agents -q
+pytest backend/tests -m "not rls" -q
+ruff check backend ; ruff format --check backend
+python backend/scripts/export_openapi.py --check
+npm --prefix frontend run gen:api -- --check
+npm --prefix frontend run lint ; npm --prefix frontend run typecheck ; npm --prefix frontend run test:unit
+npm --prefix frontend run build ; npm --prefix frontend run check:bundle
+E2E_WEB_PORT=3100 npm --prefix frontend exec -- playwright test e2e/chat.spec.ts --workers=1   # AC-24
+```
+
+**Comando único de la spec** (el de `tasks.json`): `pytest backend/tests/mcp`, además de los RLS, los del chat y de los agentes, la comprobación de contratos y el E2E del chat.
+
+### 8.3 Correspondencia criterio → prueba (prevista; se corrige en el último hito)
+
+| Criterio | Prueba |
+|---|---|
+| AC-01, AC-05 | `backend/tests/mcp/test_protocol.py` (puro) y `test_mcp_http.py` |
+| AC-02, AC-03 | `backend/tests/mcp/test_token.py` (puro) y `test_mcp_auth.py` |
+| AC-04 | `backend/tests/mcp/test_mcp_auth.py` y `test_mcp_rls.py` |
+| AC-06, AC-07 | `backend/tests/mcp/test_mcp_rls.py` y `backend/tests/rls/test_agent_audit.py` |
+| AC-08, AC-09 | `backend/tests/mcp/test_tool_buscar_facturas.py` |
+| AC-10, AC-11 | `backend/tests/mcp/test_tool_resumenes.py` |
+| AC-12, AC-13 | `backend/tests/mcp/test_tool_borrador_trimestre.py` (los trimestres de B.1 de W-008 y W-009) |
+| AC-14 | `backend/tests/mcp/test_tool_gastos_por_categoria.py` |
+| AC-15, AC-16, AC-17 | `backend/tests/mcp/test_adapters.py` (puro), `test_mcp_output.py` y `test_mcp_privacy.py` |
+| AC-18, AC-19, AC-20 | `backend/tests/mcp/test_mcp_audit.py` y `backend/tests/rls/test_agent_audit.py` |
+| AC-21, AC-22 | `backend/tests/chat/test_chat_request.py`, `test_chat_rules.py` y `test_chat_mcp.py` |
+| AC-23 | `contracts/tools/export_schemas.py --check`, `validate_examples.py` y `backend/tests/agents/test_contract_examples.py` |
+| AC-24 | `frontend/e2e/chat.spec.ts` y `backend/tests/agents/test_e2e_server.py` |
+| AC-25 | `backend/tests/rules/test_mcp_boundary.py` y las guardas existentes |
+
+### 8.4 Definición de hecho
+La secuencia termina con código 0 en local y en CI; `pytest backend/tests/rls -m rls` pasa; `tasks.json` actualizado; ADR-0005, ADR-0012 y ADR-0013 enlazados; `CHANGELOG.md` anota los ejemplos del contrato; sin secretos ni datos reales.
+
+## Anexo A · Orden de implementación (un commit por hito)
+
+1. Spec y `tasks.json`. **Hecho** (2026-12-09).
+2. Migración de la auditoría (`app.log_agent_read`) y pruebas de SQL.
+3. Configuración, token (emisor y verificador puros) y `read_only` en `db/session.py`; guarda de frontera.
+4. Servidor `/mcp`: JSON-RPC, autenticación, relectura del rol, errores y auditoría, con una herramienta mínima que valida el circuito; P-03 con un cliente MCP real.
+5. `resumen_mes`, `resumen_anio` y `borrador_trimestre` con sus adaptadores y las variantes `*_on(conn)`.
+6. `buscar_facturas` y `gastos_por_categoria` con sus lecturas nuevas; ejemplos del contrato.
+7. Cableado del chat (`mcp_url` y token) y servidor de agentes de E2E con `[tool:...]`; `chat.spec.ts`.
+8. Mutaciones, matriz criterio→prueba y cierre.
+
+## Anexo B · Decisiones que esta spec deja a la implementación
+
+- Nombre de la migración y de los módulos de pruebas; el texto exacto en español de los errores `invalid_params` y de `no_data`.
+- Cómo se obtienen `numero` y `contraparte` de los documentos de cada casilla sin tocar los modelos de `tax/` (propuesta: una lectura por lote de los ids dentro de la misma transacción).
+- La definición exacta de `acumulado_anio_cents` (la misma que la pantalla Contabilidad mensual) y de `n_facturas` (emitidas del periodo), que se fija con la prueba contra esa pantalla.
+- Dependencia externa abierta: `cuadre-agents` debe llamar a `/mcp` con `Authorization: Bearer <X-User-Token>`, usar la versión de protocolo negociada (P-03) y aceptar el 401 y el 403 como errores de herramienta; hasta entonces solo funcionan el servidor de agentes de E2E y las pruebas de la web.
+- La verificación en un despliegue real de Vercel (ADR-0016) no entra aquí.

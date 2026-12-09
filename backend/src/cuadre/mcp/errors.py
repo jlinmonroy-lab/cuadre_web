@@ -11,3 +11,15 @@ class InvalidMcpToken(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class ToolFailure(Exception):
+    """Error de una herramienta ya mapeado al contrato (`ToolError`): `code` es `invalid_params`, `no_data`, `unauthorized` o `internal`.
+
+    `message` va al modelo, en español y sin repetir los valores recibidos ni datos de la persona.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message

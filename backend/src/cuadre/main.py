@@ -37,6 +37,7 @@ from cuadre.core.routing import require_operation_id
 from cuadre.db import open_pool
 from cuadre.documents.storage import HttpStorage
 from cuadre.invoicing.storage import invoice_storage
+from cuadre.mcp.config import get_mcp_config
 from cuadre.notifications import get_email_sender
 from cuadre.profile.limits import LOGO_BUCKET, LOGO_PATH
 
@@ -70,6 +71,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.token_verifier = JwksTokenVerifier(settings.supabase_url)
     # En producción sin AGENTS_BASE_URL (o con la configuración incompleta) esto lanza y la API no arranca (D-06).
     app.state.agents_client = get_agents_client(settings)
+    # Servidor MCP (SPEC-W-011 D-04): sin MCP_PUBLIC_URL no hay herramientas; con ella y sin un secreto válido la API no arranca.
+    app.state.mcp_config = get_mcp_config(settings)
     app.state.storage = HttpStorage(settings.supabase_url)  # siempre con el JWT de la persona (SPEC-W-002 T2-03)
     app.state.logo_storage = HttpStorage(
         settings.supabase_url, bucket=LOGO_BUCKET, path=LOGO_PATH

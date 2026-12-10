@@ -102,6 +102,11 @@ export class InvoicesApi {
     return this.call<IssuedInvoice[]>("GET", "/api/invoices");
   }
 
+  /** Los ingresos totales de un mes tal como los enseña la contabilidad mensual (`total_cents`), para comparar con lo que lee el agente. */
+  async monthTotal(year: number, month: number): Promise<number> {
+    return (await this.call<{ total_cents: number }>("GET", `/api/monthly-closings/${year}/${month}`)).total_cents;
+  }
+
   /** La factura con ese concepto (único por prueba), o `undefined`. */
   async byConcept(concept: string): Promise<IssuedInvoice | undefined> {
     return (await this.list()).find((invoice) => invoice.concept === concept);

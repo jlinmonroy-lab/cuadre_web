@@ -1,0 +1,22 @@
+{
+  "revision": 7,
+  "documents": [
+    {
+      "id": "a4000000-0000-4000-8000-000000000001",
+      "version": 2,
+      "kind": "official",
+      "title": "Real Decreto 1619/2012, Reglamento por el que se regulan las obligaciones de facturación",
+      "publisher": "BOE",
+      "url": "https://www.boe.es/buscar/act.php?id=BOE-A-2012-14696",
+      "valid_as_of": "2026-09-01",
+      "body": "Texto sintético de ejemplo. Resumen de las menciones obligatorias de una factura: número y serie, fecha de expedición, datos del expedidor y del destinatario, descripción de la operación, base imponible, tipo y cuota del impuesto."
+    },
+    {
+      "id": "a4000000-0000-4000-8000-000000000002",
+      "version": 1,
+      "kind": "app_help",
+      "title": "Cómo emitir una factura",
+      "body": "Texto sintético de ejemplo. Entra en Facturas y pulsa Nueva factura. Elige el cliente, escribe el concepto y el importe, y emítela. Una factura emitida no se edita: se corrige con una rectificativa."
+    }
+  ]
+}

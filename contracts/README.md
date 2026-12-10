@@ -1,6 +1,6 @@
 # contracts/ · contratos entre cuadre-web y cuadre-agents
 
-**Versión vigente: 1.1.0** (`VERSION`, `CHANGELOG.md`). Esta carpeta es la fuente de verdad: cuadre-agents la copia
+**Versión vigente: 1.2.0** (`VERSION`, `CHANGELOG.md`). Esta carpeta es la fuente de verdad: cuadre-agents la copia
 tal cual (o la consume como paquete) y cuadre-web la cumple. Si hay que cambiar algo, se cambia aquí primero.
 
 ## Qué hay
@@ -9,6 +9,7 @@ tal cual (o la consume como paquete) y cuadre-web la cumple. Si hay que cambiar 
 |---|---|---|
 | **C1 · Lectura de facturas** | `POST {AGENTS_BASE_URL}/v1/extract`: URL firmada → `ExtractedInvoice` | `agents-api/v1/openapi.yaml`, `schemas/extract_*.json`, `schemas/extracted_invoice.schema.json` |
 | **C2 · Chatbot** | `POST {AGENTS_BASE_URL}/v1/chat`: historial → respuesta SSE | `agents-api/v1/openapi.yaml`, `schemas/chat_*.json` |
+| **C4 · Base de conocimiento** | `PUT {AGENTS_BASE_URL}/v1/knowledge`: instantánea completa de lo publicado → el agente la aplica | `agents-api/v1/openapi.yaml`, `schemas/knowledge_*.json` |
 | **C3 · Herramientas de datos** | Servidor MCP de solo lectura que expone cuadre-web | `mcp/v1/tools.json`, `mcp/v1/README.md` |
 
 Además: `python/cuadre_contracts/` (modelos Pydantic de los que se **derivan** los esquemas), `tools/` (generador y

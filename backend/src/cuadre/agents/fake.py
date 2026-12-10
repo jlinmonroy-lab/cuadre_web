@@ -1,4 +1,5 @@
-"""Cliente simulado de agentes (ADR-0012, D-06). Sirve los fixtures de `contracts/examples/extract/` (C1) y `contracts/examples/chat/` (C2).
+"""Cliente simulado de agentes (ADR-0012, D-06). Sirve los fixtures de `contracts/examples/extract/` (C1) y `contracts/examples/chat/` (C2);
+recuerda la última instantánea de la base de conocimiento que se le envió (C4).
 
 Se usa cuando no hay `AGENTS_BASE_URL` (nunca en producción: `get_agents_client`) y en los tests, donde se inyecta un guion exacto.
 Los fixtures son los mismos que valida `contracts/tools/validate_examples.py`: web y agentes no pueden divergir. Los de chat se leen con el
@@ -13,10 +14,18 @@ from dataclasses import dataclass
 from functools import cache
 
 from cuadre.agents.client import check_user_token
-from cuadre.agents.errors import AgentsConfigurationError, AgentsError, error_from_agent
+from cuadre.agents.errors import AgentsConfigurationError, AgentsError, FailureCode, error_from_agent
+from cuadre.agents.knowledge import STALE_REVISION_STATUS, check_ack
 from cuadre.agents.sse import frames_of
 from cuadre.config import REPO_ROOT
-from cuadre_contracts import ChatRequest, ChatStreamFrame, ExtractRequest, ExtractResponse
+from cuadre_contracts import (
+    ChatRequest,
+    ChatStreamFrame,
+    ExtractRequest,
+    ExtractResponse,
+    KnowledgeAck,
+    KnowledgeSnapshot,
+)
 from cuadre_contracts.extract import AgentError, AgentErrorCode
 
 FIXTURES_DIR = REPO_ROOT / "contracts" / "examples" / "extract"
@@ -63,6 +72,9 @@ ChatScriptItem = (
 )  # nombre de fixture, error a lanzar o frames ya construidos
 
 
+KnowledgeScriptItem = KnowledgeAck | AgentsError  # respuesta del agente (aunque sea incoherente) o error a lanzar
+
+
 @dataclass(frozen=True, slots=True)
 class ChatCall:
     request: ChatRequest
@@ -106,10 +118,18 @@ class FakeAgentsClient:
 
     Chat: `[fixture:<nombre>]` en el último mensaje elige el ejemplo (y no gasta turno, así que varias pruebas en paralelo no se pisan);
     si no, `chat_script` en orden (y falla si se agota) o, sin él, `DEFAULT_CHAT_SEQUENCE` en bucle.
+
+    Base de conocimiento (C4): sin `knowledge_script`, el agente simulado se porta como el real: aplica la instantánea, responde con su revisión y
+    su número de documentos, repite sin cambios la misma revisión y rechaza con 409 una revisión menor que la ya aplicada. Con un guion, sirve
+    esas respuestas en orden (y falla si se agota); una respuesta incoherente con lo enviado da el mismo `invalid_response` que el cliente HTTP.
     """
 
     def __init__(
-        self, script: Sequence[ScriptItem] | None = None, *, chat_script: Sequence[ChatScriptItem] | None = None
+        self,
+        script: Sequence[ScriptItem] | None = None,
+        *,
+        chat_script: Sequence[ChatScriptItem] | None = None,
+        knowledge_script: Sequence[KnowledgeScriptItem] | None = None,
     ) -> None:
         self._script = None if script is None else tuple(script)
         self._turns = itertools.count()  # `next()` es atómico: varias peticiones a la vez no se pisan, sin cerrojo
@@ -117,6 +137,10 @@ class FakeAgentsClient:
         self._chat_script = None if chat_script is None else tuple(chat_script)
         self._chat_turns = itertools.count()
         self.chat_calls: deque[ChatCall] = deque(maxlen=MAX_RECORDED_CALLS)
+        self._knowledge_script = None if knowledge_script is None else tuple(knowledge_script)
+        self._knowledge_turns = itertools.count()
+        self.knowledge_calls: deque[KnowledgeSnapshot] = deque(maxlen=MAX_RECORDED_CALLS)
+        self.knowledge_applied: KnowledgeSnapshot | None = None  # lo que tiene el agente simulado (solo sin guion)
 
     def extract_invoice(self, request: ExtractRequest, *, request_id: str) -> ExtractResponse:
         self.calls.append(request)
@@ -134,6 +158,35 @@ class FakeAgentsClient:
         if isinstance(loaded, AgentError):
             raise error_from_agent(_STATUS_OF_ERROR[loaded.code], loaded)
         return loaded.model_copy(deep=True)  # los fixtures se comparten: cada llamada recibe su copia
+
+    def sync_knowledge(self, snapshot: KnowledgeSnapshot, *, request_id: str) -> KnowledgeAck:
+        self.knowledge_calls.append(snapshot.model_copy(deep=True))
+        turn = next(self._knowledge_turns)
+        if self._knowledge_script is None:
+            ack = self._apply_knowledge(snapshot)
+        elif turn < len(self._knowledge_script):
+            item = self._knowledge_script[turn]
+            if isinstance(item, AgentsError):
+                raise AgentsError(item.code, http_status=item.http_status, trace_id=item.trace_id)
+            ack = item.model_copy(deep=True)
+        else:
+            raise FakeScriptExhausted(
+                f"el guion de la base de conocimiento tiene {len(self._knowledge_script)} respuestas y se pidió la {turn + 1}"
+            )
+        check_ack(snapshot, ack)
+        return ack
+
+    @property
+    def last_knowledge(self) -> KnowledgeSnapshot | None:
+        """La última instantánea que se envió, o `None` si no se envió ninguna."""
+        return self.knowledge_calls[-1] if self.knowledge_calls else None
+
+    def _apply_knowledge(self, snapshot: KnowledgeSnapshot) -> KnowledgeAck:
+        applied = self.knowledge_applied
+        if applied is not None and snapshot.revision < applied.revision:
+            raise AgentsError(FailureCode.agents_unavailable, http_status=STALE_REVISION_STATUS)
+        self.knowledge_applied = snapshot.model_copy(deep=True)
+        return KnowledgeAck(revision=snapshot.revision, documents=len(snapshot.documents))
 
     async def stream_chat(
         self, request: ChatRequest, *, request_id: str, user_token: str | None = None

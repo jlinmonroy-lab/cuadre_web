@@ -10,6 +10,7 @@ from starlette.middleware.cors import CORSMiddleware
 from cuadre import __version__
 from cuadre.agents import get_agents_client
 from cuadre.api import (
+    routes_admin,
     routes_chat,
     routes_clients,
     routes_documents,
@@ -19,6 +20,7 @@ from cuadre.api import (
     routes_health,
     routes_internal,
     routes_invoices,
+    routes_mcp,
     routes_me,
     routes_monthly,
     routes_profile,
@@ -36,6 +38,9 @@ from cuadre.core.routing import require_operation_id
 from cuadre.db import open_pool
 from cuadre.documents.storage import HttpStorage
 from cuadre.invoicing.storage import invoice_storage
+from cuadre.mcp.config import get_mcp_config
+from cuadre.mcp.service import McpService
+from cuadre.mcp.tools import build_handlers
 from cuadre.notifications import get_email_sender
 from cuadre.profile.limits import LOGO_BUCKET, LOGO_PATH
 
@@ -50,6 +55,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pool = await run_in_threadpool(open_pool, settings.database_url, name="api", max_size=POOL_MAX_SIZE)
         app.state.db_pool = pool
+        mcp_config = app.state.mcp_config
+        if mcp_config is not None:  # sin configuración, `/mcp` responde 404 (SPEC-W-011 D-04)
+            app.state.mcp_service = McpService(pool, mcp_config, app.state.clock, build_handlers(pool, app.state.clock))
         try:
             yield
         finally:
@@ -69,6 +77,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.token_verifier = JwksTokenVerifier(settings.supabase_url)
     # En producción sin AGENTS_BASE_URL (o con la configuración incompleta) esto lanza y la API no arranca (D-06).
     app.state.agents_client = get_agents_client(settings)
+    # Servidor MCP (SPEC-W-011 D-04): sin MCP_PUBLIC_URL no hay herramientas; con ella y sin un secreto válido la API no arranca.
+    app.state.mcp_config = get_mcp_config(settings)
+    app.state.mcp_service = None  # se crea al abrir el pool (lifespan)
     app.state.storage = HttpStorage(settings.supabase_url)  # siempre con el JWT de la persona (SPEC-W-002 T2-03)
     app.state.logo_storage = HttpStorage(
         settings.supabase_url, bucket=LOGO_BUCKET, path=LOGO_PATH
@@ -109,8 +120,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_tax.router)
     app.include_router(routes_monthly.router)
     app.include_router(routes_report.router)
+    app.include_router(routes_admin.router)
     app.include_router(routes_gestor.router)
     app.include_router(routes_gestor_reads.router)
+    app.include_router(routes_mcp.router)
     app.include_router(routes_internal.router)
     return app
 

@@ -42,6 +42,10 @@ VERBS = {
     "void",
     # SPEC-W-007 §5.3: la vista previa de una factura.
     "preview",
+    # SPEC-W-015 §5.3: publicar y retirar un documento de la base de conocimiento y sincronizarla con el agente.
+    "publish",
+    "retire",
+    "sync",
 }
 
 

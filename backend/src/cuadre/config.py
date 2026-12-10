@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     # Presupuesto total de una lectura, reintento incluido.
     agents_timeout_seconds: int = Field(default=45, ge=1, le=120)
 
+    # Servidor MCP de solo lectura (SPEC-W-011, ADR-0013). Sin `MCP_PUBLIC_URL` el chat no recibe herramientas; con ella, el secreto
+    # (al menos 32 bytes) es obligatorio. `..._PREVIOUS` permite rotar el secreto sin cortar los turnos en vuelo.
+    mcp_public_url: str | None = None
+    mcp_token_secret: SecretStr | None = None
+    mcp_token_secret_previous: SecretStr | None = None
+
     # Correo transaccional (ADR-0008). `console` escribe en consola (nunca en production: aún no hay proveedor real, DEP-05).
     email_provider: str = "console"
 
@@ -50,7 +56,15 @@ class Settings(BaseSettings):
             return value.strip().lower() or "console"
         return value
 
-    @field_validator("agents_base_url", "agents_api_key", "cron_secret", mode="before")
+    @field_validator(
+        "agents_base_url",
+        "agents_api_key",
+        "cron_secret",
+        "mcp_public_url",
+        "mcp_token_secret",
+        "mcp_token_secret_previous",
+        mode="before",
+    )
     @classmethod
     def _blank_means_absent(cls, value: object) -> object:
         """`.env.example` trae `AGENTS_BASE_URL=` vacío: una cadena vacía es «sin servicio», no una URL vacía."""

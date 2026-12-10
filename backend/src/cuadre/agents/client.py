@@ -7,7 +7,14 @@ rompe a quien ya lo implementa mientras no lo use.
 from collections.abc import AsyncIterator
 from typing import Protocol
 
-from cuadre_contracts import ChatRequest, ChatStreamFrame, ExtractRequest, ExtractResponse
+from cuadre_contracts import (
+    ChatRequest,
+    ChatStreamFrame,
+    ExtractRequest,
+    ExtractResponse,
+    KnowledgeAck,
+    KnowledgeSnapshot,
+)
 
 
 class AgentsClient(Protocol):
@@ -30,6 +37,16 @@ class AgentsClient(Protocol):
         - **Fallos:** `AgentsError` (antes o después del primer frame; el que llama sabe si ya emitió algo). El orden de los frames lo
           comprueba `cuadre.chat.rules`, no el cliente.
         - **Cancelación:** cerrar el generador (`aclose()`) o cancelarlo cierra la conexión con el agente.
+        """
+        ...
+
+    def sync_knowledge(self, snapshot: KnowledgeSnapshot, *, request_id: str) -> KnowledgeAck:
+        """Envía al agente la instantánea completa de la base de conocimiento (C4, SPEC-W-015). Reemplazo total e idempotente por `revision`.
+
+        - **Éxito:** el agente repitió la revisión y el número de documentos enviados (`check_ack`); si no, es `invalid_response`.
+        - **Fallos:** `AgentsError`. Un `http_status` 409 significa «revisión atrasada» (`is_stale_revision`): otra sincronización más
+          reciente ya está aplicada. `sync_error_code` traduce el fallo al código que se guarda en `kb_sync`.
+        - Nada del texto, los títulos ni las URLs se registra.
         """
         ...
 

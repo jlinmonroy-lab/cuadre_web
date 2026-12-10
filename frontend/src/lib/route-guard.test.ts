@@ -12,6 +12,8 @@ test("AC-04 · sin sesión, una portada lleva a /login?next=<ruta>", () => {
   assert.deepEqual(anon("/inicio"), { redirect: "/login?next=/inicio" });
   assert.deepEqual(anon("/cartera"), { redirect: "/login?next=/cartera" });
   assert.deepEqual(anon("/admin"), { redirect: "/login?next=/admin" });
+  assert.deepEqual(anon("/admin/cuentas"), { redirect: "/login?next=/admin/cuentas" });
+  assert.deepEqual(anon("/admin/cuentas", "?role=gestor&q=ana"), { redirect: "/login?next=/admin/cuentas%3Frole%3Dgestor%26q%3Dana" });
   assert.deepEqual(anon("/403"), { redirect: "/login?next=/403" });
 });
 
@@ -64,7 +66,7 @@ test("con sesión, las páginas de acceso devuelven a la raíz (que lleva a la p
 });
 
 test("con sesión, las portadas y la raíz se sirven", () => {
-  for (const page of ["/", "/inicio", "/cartera", "/admin", "/403", "/inicio/mes", "/restablecer", "/auth/confirm"]) {
+  for (const page of ["/", "/inicio", "/cartera", "/admin", "/admin/cuentas", "/403", "/inicio/mes", "/restablecer", "/auth/confirm"]) {
     assert.equal(authed(page), null, page);
   }
 });

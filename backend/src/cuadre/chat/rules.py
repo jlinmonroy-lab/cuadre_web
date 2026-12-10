@@ -101,15 +101,18 @@ def context_for_agent(rows: Sequence[ContextRow]) -> list[dict[str, str]]:
     return [{"role": row.role, "content": row.content} for row in result]
 
 
-def build_request(conversation_id: UUID, rows: Sequence[ContextRow], *, has_gestor: bool, today: date) -> ChatRequest:
-    """La petición a C2: sin herramientas de datos todavía (`mcp_url` nulo, sin token), SPEC-W-011 las añade."""
+def build_request(
+    conversation_id: UUID, rows: Sequence[ContextRow], *, has_gestor: bool, today: date, mcp_url: str | None = None
+) -> ChatRequest:
+    """La petición a C2. `mcp_url` es la URL pública de `/mcp` si el servidor MCP está configurado (SPEC-W-011 D-04 y D-12); sin ella, el
+    agente no tiene herramientas de datos y no recibe token."""
     return ChatRequest.model_validate(
         {
             "conversation_id": str(conversation_id),
             "messages": context_for_agent(rows),
             "locale": "es-ES",
             "user_context": {"role": "usuario", "has_gestor": has_gestor, "current_date": today.isoformat()},
-            "mcp_url": None,
+            "mcp_url": mcp_url,
         }
     )
 

@@ -60,8 +60,8 @@ export const PEOPLE: Record<RoleKey, Person> = {
     name: "Adán",
     home: "/admin",
     roleLabel: "Administrador",
-    nav: ["Cuentas"],
-    enabledNav: [],
+    nav: ["Cuentas", "Base de conocimiento"],
+    enabledNav: ["Cuentas", "Base de conocimiento"], // SPEC-W-015 (hitos 5 y 6)
   },
 };
 

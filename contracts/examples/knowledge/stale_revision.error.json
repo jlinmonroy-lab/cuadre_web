@@ -1,0 +1,5 @@
+{
+  "code": "invalid_request",
+  "message": "Revisión atrasada: el agente ya tiene aplicada la revisión 9 y no aplica la 7.",
+  "trace_id": "trc_synthetic_0102"
+}

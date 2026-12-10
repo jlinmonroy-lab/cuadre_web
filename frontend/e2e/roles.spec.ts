@@ -13,9 +13,9 @@ for (const role of ROLE_KEYS) {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Hola, ${person.name}`);
     await expect(page.getByRole("main").getByText(person.roleLabel, { exact: true })).toBeVisible();
     await expectNavigation(page, person);
-    // Cada portada enseña lo suyo: el gestor ya tiene su cartera (SPEC-W-010); el autónomo ya no tiene nada «Próximamente» (SPEC-W-013) y el administrador sí.
-    if (role === "alicia") await expect(page.getByRole("heading", { level: 2, name: "Próximamente" })).toHaveCount(0);
-    else await expect(page.getByRole("heading", { level: 2, name: role === "gina" ? "Tu cartera" : "Próximamente" })).toBeVisible();
+    // Cada portada enseña lo suyo: el gestor ya tiene su cartera (SPEC-W-010); el autónomo (SPEC-W-013) y el administrador (SPEC-W-015) ya no tienen nada «Próximamente».
+    if (role === "gina") await expect(page.getByRole("heading", { level: 2, name: "Tu cartera" })).toBeVisible();
+    else await expect(page.getByRole("heading", { level: 2, name: "Próximamente" })).toHaveCount(0);
   });
 
   test(`portada por rol · «/» lleva a la portada de ${role}`, async ({ pageAs }) => {

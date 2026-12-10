@@ -112,22 +112,26 @@ class MonthlyClosingService:
     def _year(self, user: CurrentUser, year: int, current: YearMonth) -> list[_Month]:
         """Los meses del año que se enseñan, de enero a diciembre (o hasta el mes en curso), con el cierre guardado o el cálculo en vivo."""
         with user_transaction(self.pool, user.id, user.claims) as conn:
-            created = conn.execute(CREATED_SQL).fetchone()
-            first_invoice, first_expense = first_dates(conn)
-            first = first_active_month(
-                created["created_at"].astimezone(MADRID).date() if created else None, first_invoice, first_expense
-            )
-            stored = {row["month"]: row for row in conn.execute(STORED_SQL, {"year": year}).fetchall()}
-            last_month = current.month if year == current.year else 12
-            first_month = _first_visible_month(first, year)
-            visible = sorted({*range(first_month, last_month + 1), *(m for m in stored if m <= last_month)})
-            live = [YearMonth(year, m) for m in visible if m not in stored]
-            built: dict[int, MonthTotals] = {}
-            if live:
-                start, end = window_bounds(live)
-                invoices = invoices_between(conn, start, end)
-                expenses = expenses_between(conn, start, end)
-                built = {t.month: t for t in build_months(invoices, expenses, live)}
+            return self._year_on(conn, year, current)
+
+    def _year_on(self, conn: Connection[DictRow], year: int, current: YearMonth) -> list[_Month]:
+        """Lo mismo que `_year` con una conexión ya abierta con la identidad de la persona (SPEC-W-011 D-06: el servidor MCP pone la suya)."""
+        created = conn.execute(CREATED_SQL).fetchone()
+        first_invoice, first_expense = first_dates(conn)
+        first = first_active_month(
+            created["created_at"].astimezone(MADRID).date() if created else None, first_invoice, first_expense
+        )
+        stored = {row["month"]: row for row in conn.execute(STORED_SQL, {"year": year}).fetchall()}
+        last_month = current.month if year == current.year else 12
+        first_month = _first_visible_month(first, year)
+        visible = sorted({*range(first_month, last_month + 1), *(m for m in stored if m <= last_month)})
+        live = [YearMonth(year, m) for m in visible if m not in stored]
+        built: dict[int, MonthTotals] = {}
+        if live:
+            start, end = window_bounds(live)
+            invoices = invoices_between(conn, start, end)
+            expenses = expenses_between(conn, start, end)
+            built = {t.month: t for t in build_months(invoices, expenses, live)}
 
         months: list[_Month] = []
         for m in visible:
@@ -177,19 +181,36 @@ class MonthlyClosingService:
         )
         return MonthlyClosings(year=year, months=rows, totals=totals)
 
-    def month(self, user: CurrentUser, year: int, month: int) -> MonthlyClosing:
+    def _checked_month(self, year: int, month: int) -> YearMonth:
         current = self._current()
         if not FIRST_YEAR <= year <= LAST_YEAR or not 1 <= month <= 12:
             raise errors.invalid_period()
         if YearMonth(year, month) > current:
             raise errors.period_in_future()
+        return current
+
+    def month(self, user: CurrentUser, year: int, month: int) -> MonthlyClosing:
+        current = self._checked_month(year, month)
         for item in self._detailed(user, year, current):
             if item.month == month:
                 return item
         raise errors.closing_not_found()
 
+    def month_on(self, conn: Connection[DictRow], year: int, month: int) -> MonthlyClosing:
+        """`month()` con una conexión ya abierta con la identidad de la persona; mismas validaciones y mismos errores (SPEC-W-011 D-06)."""
+        current = self._checked_month(year, month)
+        for item in self._detailed_on(conn, year, current):
+            if item.month == month:
+                return item
+        raise errors.closing_not_found()
+
     def _detailed(self, user: CurrentUser, year: int, current: YearMonth) -> list[MonthlyClosing]:
-        months = self._year(user, year, current)
+        return self._built(self._year(user, year, current), year)
+
+    def _detailed_on(self, conn: Connection[DictRow], year: int, current: YearMonth) -> list[MonthlyClosing]:
+        return self._built(self._year_on(conn, year, current), year)
+
+    def _built(self, months: list[_Month], year: int) -> list[MonthlyClosing]:
         rows = self._rows(months)
         return [
             MonthlyClosing(**row.model_dump(), year=year, by_client=source.by_client)
@@ -201,3 +222,9 @@ class MonthlyClosingService:
         current = self._current()
         self._check_year(year, current)
         return self._detailed(user, year, current)
+
+    def months_on(self, conn: Connection[DictRow], year: int) -> list[MonthlyClosing]:
+        """`months_of()` con una conexión ya abierta con la identidad de la persona (SPEC-W-011 D-06)."""
+        current = self._current()
+        self._check_year(year, current)
+        return self._detailed_on(conn, year, current)

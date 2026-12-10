@@ -70,8 +70,19 @@ test("navegación del gestor: Cartera activa", () => {
   assert.deepEqual(navFor("gestor"), [{ label: "Cartera", href: "/cartera" }]);
 });
 
-test("navegación del administrador: Cuentas desactivada", () => {
-  assert.deepEqual(navFor("admin"), [{ label: "Cuentas", href: null }]);
+test("navegación del administrador: Cuentas y Base de conocimiento activas", () => {
+  assert.deepEqual(navFor("admin"), [
+    { label: "Cuentas", href: "/admin/cuentas" },
+    { label: "Base de conocimiento", href: "/admin/conocimiento" },
+  ]);
+});
+
+test("las pantallas del administrador cuelgan de su portada: de él y de nadie más", () => {
+  for (const path of ["/admin/cuentas", "/admin/cuentas/", "/admin/conocimiento"]) {
+    assert.equal(sectionOwner(path), "admin", path);
+    assert.equal(portadaOwner(path), "admin", path);
+  }
+  for (const path of ["/admin-cuentas", "/administracion/cuentas", "/cuentas"]) assert.equal(sectionOwner(path), null, path);
 });
 
 test("cada portada pertenece a un solo rol, respetando el límite de segmento", () => {

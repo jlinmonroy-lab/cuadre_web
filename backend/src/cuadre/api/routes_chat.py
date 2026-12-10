@@ -36,7 +36,7 @@ def get_service(request: Request) -> ChatService:
     state = request.app.state
     agents: AgentsClient = state.agents_client
     clock: Clock = state.clock
-    return ChatService(state.db_pool, agents, clock)
+    return ChatService(state.db_pool, agents, clock, state.mcp_config)
 
 
 Service = Annotated[ChatService, Depends(get_service)]

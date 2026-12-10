@@ -1,11 +1,20 @@
-"""AC-11 · El administrador gestiona cuentas pero no ve ningún dato financiero (D3)."""
+"""AC-11 · El administrador gestiona cuentas pero no ve ningún dato financiero (D3).
 
+SPEC-W-015 AC-10 · Dos administradores no pueden degradarse a la vez (cerrojo asesor y segunda comprobación del rol).
+"""
+
+import threading
+import time
 import uuid
+from typing import Any
 
+import psycopg
+import pytest
 from psycopg import Connection
 from psycopg.rows import DictRow
 
-from tests.support import Cast, Pool, apply_scenario, attempt, call
+from cuadre.db import user_transaction
+from tests.support import Cast, Outcome, Pool, apply_scenario, attempt, call
 
 
 def count(pool: Pool, person, sql: str, params: tuple = ()) -> int:
@@ -71,3 +80,89 @@ def test_the_admin_target_must_exist(app_pool: Pool, cast: Cast) -> None:
 def test_a_suspended_admin_has_no_powers(app_pool: Pool, admin: Connection[DictRow], cast: Cast) -> None:
     admin.execute("update public.profiles set status = 'suspended' where id = %s", (cast.adan.id,))
     assert call(app_pool, cast.adan, "admin_set_role", cast.beto.id, "gestor").sqlstate == "42501"
+
+
+# --- SPEC-W-015 AC-10 · carrera entre administradores ---------------------------------------------------------------------------------------------
+
+
+def _wait_until_blocked(admin: Connection[DictRow], function: str, timeout: float = 10.0) -> None:
+    """Espera a que la llamada a `app.<function>` de otra conexión esté esperando un cerrojo asesor."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        row = admin.execute(
+            "select count(*) as n from pg_stat_activity "
+            "where wait_event_type = 'Lock' and wait_event = 'advisory' and query ilike %s",
+            (f"%app.{function}%",),
+        ).fetchone()
+        if row is not None and row["n"] >= 1:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"la llamada a app.{function} no llegó a esperar el cerrojo")
+
+
+@pytest.mark.parametrize(("function", "argument"), [("admin_set_role", "usuario"), ("admin_set_status", "suspended")])
+def test_two_admins_cannot_demote_each_other_at_once(
+    app_pool: Pool, admin: Connection[DictRow], cast: Cast, function: str, argument: str
+) -> None:
+    """AC-10 · A degrada a B mientras B degrada a A: el primero que confirma gana y el otro, que ya no es administrador, recibe 42501.
+
+    Sin el cerrojo, el segundo comprueba su rol ANTES de que el primero confirme y los dos terminan: quedarían las dos cuentas degradadas.
+    """
+    first, second = cast.adan, cast.beto
+    admin.execute("update public.profiles set role = 'admin' where id = %s", (second.id,))
+
+    result: dict[str, Outcome] = {}
+    with user_transaction(app_pool, first.id) as conn:
+        conn.execute(f"select app.{function}(%s, %s)", (second.id, argument))  # cerrojo tomado y SIN confirmar
+
+        def other() -> None:
+            result["out"] = call(app_pool, second, function, first.id, argument)
+
+        thread = threading.Thread(target=other)
+        thread.start()
+        _wait_until_blocked(admin, function)
+        assert thread.is_alive(), "la segunda llamada debería esperar al cerrojo"
+    thread.join(timeout=10)
+    assert not thread.is_alive()
+
+    assert result["out"].sqlstate == "42501"
+    row = admin.execute(
+        "select id, role, status from public.profiles where id = any(%s)", ([first.id, second.id],)
+    ).fetchall()
+    by_id: dict[Any, dict[str, Any]] = {r["id"]: r for r in row}
+    assert (by_id[first.id]["role"], by_id[first.id]["status"]) == ("admin", "active"), (
+        "el ganador sigue siendo administrador activo"
+    )
+    degraded = (by_id[second.id]["role"], by_id[second.id]["status"])
+    assert degraded in {("usuario", "active"), ("admin", "suspended")}
+
+
+def test_a_second_admin_is_not_blocked_when_nobody_is_changing_accounts(
+    app_pool: Pool, admin: Connection[DictRow], cast: Cast
+) -> None:
+    """El cerrojo solo serializa: dos cambios seguidos, sin solaparse, terminan los dos."""
+    admin.execute("update public.profiles set role = 'admin' where id = %s", (cast.beto.id,))
+    assert not call(app_pool, cast.adan, "admin_set_role", cast.gus.id, "gestor").error
+    assert not call(app_pool, cast.beto, "admin_set_role", cast.gina.id, "usuario").error
+
+
+def test_the_last_admin_guard_aborts_when_no_active_admin_is_left(admin: Connection[DictRow]) -> None:
+    """AC-10 · `private.ensure_admin_remains` es la red de seguridad: con 0 administradores activos aborta con `last_admin`."""
+    with pytest.raises(psycopg.errors.RaiseException) as caught, admin.transaction(force_rollback=True):
+        admin.execute("update public.profiles set status = 'suspended' where role = 'admin'")
+        admin.execute("select private.ensure_admin_remains()")
+    assert "last_admin" in str(caught.value)
+    assert caught.value.sqlstate == "P0001"
+
+
+def test_the_last_admin_guard_passes_with_one_active_admin(admin: Connection[DictRow], cast: Cast) -> None:
+    with admin.transaction(force_rollback=True):
+        admin.execute(
+            "update public.profiles set status = 'suspended' where role = 'admin' and id <> %s", (cast.adan.id,)
+        )
+        admin.execute("select private.ensure_admin_remains()")
+
+
+def test_the_last_admin_guard_is_not_callable_by_the_application(app_pool: Pool, cast: Cast) -> None:
+    for person in (cast.adan, cast.alicia, cast.gina):
+        assert attempt(app_pool, person, "select private.ensure_admin_remains()").sqlstate == "42501"

@@ -16,6 +16,7 @@ import { AGENTS_KEY, AGENTS_PORT, API_URL as API, WEB_PORT, WEB_URL as WEB } fro
 
 const repoRoot = path.resolve(__dirname, "..");
 const AGENTS_URL = `http://127.0.0.1:${AGENTS_PORT}`;
+const E2E_MCP_TOKEN_SECRET = "secreto-sintetico-del-token-mcp-de-e2e-0123456789";
 
 /** Intérprete de Python: `E2E_PYTHON`, si no el del `.venv` del repositorio y, si no, el `python` del PATH (CI con el entorno activado). */
 function pythonCommand(): string {
@@ -87,7 +88,14 @@ export default defineConfig({
       // fallarían sin explicación. Quien la reutilice debe arrancarla con AGENTS_BASE_URL y AGENTS_API_KEY de este archivo.
       reuseExistingServer: REUSE,
       timeout: 60_000,
-      env: { AGENTS_BASE_URL: AGENTS_URL, AGENTS_API_KEY: AGENTS_KEY },
+      // Con el servidor MCP configurado (SPEC-W-011 D-12 y D-13): el chat da al agente `mcp_url` y un token por turno, y el agente de E2E
+      // llama de verdad a `/mcp` con un marcador `[tool:…]`. El secreto es sintético y solo vale para esta API local.
+      env: {
+        AGENTS_BASE_URL: AGENTS_URL,
+        AGENTS_API_KEY: AGENTS_KEY,
+        MCP_PUBLIC_URL: `${API}/mcp`,
+        MCP_TOKEN_SECRET: E2E_MCP_TOKEN_SECRET,
+      },
       // El registro de peticiones de la API inunda la salida; E2E_DEBUG_SERVERS=1 lo muestra.
       stderr: process.env.E2E_DEBUG_SERVERS ? "pipe" : "ignore",
     },

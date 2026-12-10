@@ -11,7 +11,9 @@
 #
 # `select`: para cada persona, los DUEÑOS (por clave del reparto) de las filas que ve. `default` vale para todos los estados
 # y cada estado solo lista lo que cambia. `all` = todas las cuentas del reparto (y quizá más: el administrador ve metadatos de
-# cuentas de otros tests).
+# cuentas de otros tests). Dos valores más para tablas SIN dueño (la base de conocimiento, SPEC-W-015), donde `owner_column` es quien
+# la escribió: `seeded` = al menos las filas sembradas de alicia y beto; `any` = sin comprobación del conjunto (la ve quien la tocó
+# por última vez, y eso cambia entre tests). En ambos casos los demás figuran con `[]`: eso sí se compara exactamente.
 version: 1
 
 scenarios: [baseline, pending, active, revoked, declined]
@@ -308,3 +310,31 @@ tables:
     probe_update: { column: rating, value: down }
     select:
       default: { alicia: [alicia], beto: [beto], gina: [], gus: [], adan: [] }
+
+  # Base de conocimiento del chatbot (SPEC-W-015). No tiene dueño: `created_by` / `updated_by` dicen qué administrador la escribió y son la
+  # columna que usa la matriz. Solo el administrador lee; usuario y gestor, nunca (ni con vínculo activo). Escritura solo por app.kb_*.
+  kb_documents:
+    kind: config
+    owner_column: created_by
+    grants:
+      table: [SELECT]       # toda escritura pasa por app.kb_* (SPEC-W-015 §5.2)
+    # Un borrador por usuario del reparto (aunque no sean administradores: el seed escribe con privilegios de la base).
+    seed: >-
+      insert into public.kb_documents (document_key, version, kind, title, body, created_by)
+      values (gen_random_uuid(), 1, 'app_help', 'Matriz', 'Texto de la matriz', %(owner)s)
+    probe_insert: >-
+      insert into public.kb_documents (document_key, version, kind, title, body, created_by)
+      values (gen_random_uuid(), 1, 'app_help', 'probe', 'probe', %(owner)s)
+    probe_update: { column: title, value: hacked }
+    select:
+      default: { alicia: [], beto: [], gina: [], gus: [], adan: seeded }
+
+  kb_sync:
+    kind: config
+    owner_column: updated_by
+    grants:
+      table: [SELECT]       # fila única; solo app.kb_publish, kb_retire y kb_mark_synced la cambian
+    probe_insert: "insert into public.kb_sync (id) values (true)"
+    probe_update: { column: last_error_code, value: agents_unavailable }
+    select:
+      default: { alicia: [], beto: [], gina: [], gus: [], adan: any }

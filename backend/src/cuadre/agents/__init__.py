@@ -8,6 +8,7 @@ from cuadre.agents.client import AgentsClient
 from cuadre.agents.errors import AgentsConfigurationError, AgentsError, FailureCode
 from cuadre.agents.fake import FakeAgentsClient
 from cuadre.agents.http import HttpAgentsClient
+from cuadre.agents.knowledge import SyncErrorCode, check_ack, is_stale_revision, sync_error_code
 from cuadre.agents.normalize import NormalizedReading, normalize_extraction
 from cuadre.agents.selection import get_agents_client
 
@@ -19,6 +20,10 @@ __all__ = [
     "FakeAgentsClient",
     "HttpAgentsClient",
     "NormalizedReading",
+    "SyncErrorCode",
+    "check_ack",
     "get_agents_client",
+    "is_stale_revision",
     "normalize_extraction",
+    "sync_error_code",
 ]

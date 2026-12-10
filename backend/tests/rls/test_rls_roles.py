@@ -36,6 +36,13 @@ def test_each_person_sees_exactly_what_the_matrix_says(
         if expected == "all":
             # El administrador ve metadatos de todas las cuentas (también las de otros tests): al menos todo el reparto.
             assert cast.ids() <= visible, f"{table}/{scenario}: {key} debería ver a todo el reparto"
+        elif expected == "seeded":
+            # Tablas sin dueño (la KB): el administrador ve todo lo que dejó el `seed`, de quien sea; basta con las filas de alicia y beto.
+            assert {cast.alicia.id, cast.beto.id} <= visible, f"{table}/{scenario}: {key} debería ver lo sembrado"
+        elif expected == "any":
+            # Fila única cuyo «dueño» es quien la tocó por última vez (kb_sync): el administrador la ve, sea cual sea esa persona.
+            # Lo que se vigila aquí es que NADIE MÁS vea nada (los demás figuran con `[]`).
+            continue
         else:
             wanted = {cast[k].id for k in expected}
             assert visible == wanted, (

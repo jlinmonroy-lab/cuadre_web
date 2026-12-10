@@ -49,14 +49,20 @@ def user_transaction(
     pool: ConnectionPool[Connection[DictRow]],
     user_id: UUID | str,
     claims: dict[str, Any] | None = None,
+    *,
+    read_only: bool = False,
 ) -> Iterator[Connection[DictRow]]:
     """Transacción con la identidad de `user_id`: rol `authenticated` y claims fijadas.
 
-    Hace commit al salir y rollback si se propaga una excepción.
+    Hace commit al salir y rollback si se propaga una excepción. Con `read_only=True` la transacción es `READ ONLY` desde la primera sentencia
+    (SPEC-W-011 D-05): cualquier escritura falla con `25006`. El servidor MCP usa solo `sub`: las claims de su token no se reenvían, porque
+    aquí se fusionan y su `aud=cuadre-mcp` pisaría a `authenticated`.
     """
     subject = str(UUID(str(user_id)))  # valida el formato antes de que llegue a la base de datos
     payload = {"aud": "authenticated", **(claims or {}), "role": "authenticated", "sub": subject}
     with pool.connection() as conn:
+        if read_only:
+            conn.execute("SET TRANSACTION READ ONLY")
         conn.execute("SET LOCAL ROLE authenticated")
         conn.execute(
             "SELECT set_config('request.jwt.claims', %s, true), set_config('request.jwt.claim.sub', %s, true)",

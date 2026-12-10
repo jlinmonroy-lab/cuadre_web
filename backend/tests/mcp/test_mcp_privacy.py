@@ -12,11 +12,16 @@ import pytest
 from psycopg import Connection
 from psycopg.rows import DictRow
 
-from cuadre_contracts.mcp_tools import BorradorTrimestreOutput, ResumenPeriodoOutput
+from cuadre_contracts.mcp_tools import (
+    BorradorTrimestreOutput,
+    BuscarFacturasOutput,
+    GastosPorCategoriaOutput,
+    ResumenPeriodoOutput,
+)
 from tests.api.test_monthly_api import TODAY
 from tests.clocks import FixedClock
 from tests.jobs.test_cierre_mensual_job import bill, spend
-from tests.mcp.conftest import McpApi
+from tests.mcp.conftest import McpApi, example_output
 from tests.rls.invoices_support import ready
 from tests.support import Cast, Pool
 
@@ -29,6 +34,11 @@ CALLS: list[tuple[str, dict[str, Any]]] = [
     ("borrador_trimestre", {"anio": 2026, "trimestre": 3}),
     ("borrador_trimestre", {"anio": 2026, "trimestre": 4, "modelo": "303"}),
     ("borrador_trimestre", {"anio": 2026, "trimestre": 3, "modelo": "130"}),
+    ("buscar_facturas", {"limite": 50}),
+    ("buscar_facturas", {"tipo": "gasto", "limite": 50}),
+    ("buscar_facturas", {"cliente": "Cliente", "estado_cobro": "pendiente"}),
+    ("gastos_por_categoria", {"anio": 2026}),
+    ("gastos_por_categoria", {"anio": 2026, "trimestre": 3}),
 ]
 
 
@@ -107,9 +117,11 @@ def test_every_response_has_integer_cents_eur_and_the_clock_instant_and_validate
     mcp: McpApi, sensitive: Cast
 ) -> None:
     models = {
+        "buscar_facturas": BuscarFacturasOutput,
         "resumen_mes": ResumenPeriodoOutput,
         "resumen_anio": ResumenPeriodoOutput,
         "borrador_trimestre": BorradorTrimestreOutput,
+        "gastos_por_categoria": GastosPorCategoriaOutput,
     }
     for tool, arguments in CALLS:
         result = mcp.call(tool, arguments, mcp.token(sensitive.alicia)).json()["result"]
@@ -119,3 +131,19 @@ def test_every_response_has_integer_cents_eur_and_the_clock_instant_and_validate
         cents_are_integers(output)
         assert output["moneda"] == "EUR" and output["as_of"] == "2026-11-13T08:00:00Z"
         assert models[tool].model_validate(output).model_dump(mode="json") == output
+
+
+def same_shape(real: Any, example: Any, path: str = "") -> None:
+    """Las claves de cada objeto de la salida real son las de su ejemplo del contrato (sin comparar las listas vacías de uno u otro lado)."""
+    if isinstance(real, dict) and isinstance(example, dict):
+        assert set(real) == set(example), f"{path}: {sorted(set(real) ^ set(example))}"
+        for key in real:
+            same_shape(real[key], example[key], f"{path}.{key}")
+    elif isinstance(real, list) and isinstance(example, list) and real and example:
+        same_shape(real[0], example[0], f"{path}[0]")
+
+
+def test_the_real_output_of_every_tool_has_the_keys_of_its_contract_example(mcp: McpApi, sensitive: Cast) -> None:
+    for tool, arguments in CALLS:
+        output = mcp.call(tool, arguments, mcp.token(sensitive.alicia)).json()["result"]["structuredContent"]
+        same_shape(output, example_output(tool), tool)

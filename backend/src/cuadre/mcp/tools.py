@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from cuadre.closing.service import MonthlyClosingService
-from cuadre.core.clock import Clock
+from cuadre.core.clock import Clock, today_in_madrid
 from cuadre.core.errors import ProblemError
 from cuadre.mcp import adapters, repository
 from cuadre.mcp.errors import ToolFailure
@@ -27,6 +27,7 @@ FUTURE_PERIOD = "Ese periodo todavía no ha empezado."
 TOO_LARGE = "Ese trimestre tiene demasiados documentos para generar su borrador por aquí. Consúltalo en la pantalla de Trimestres."
 NO_DATA_MONTH = "No hay facturas ni gastos en ese mes."
 NO_DATA_YEAR = "No hay facturas ni gastos en ese año."
+NO_EXPENSES = "No hay gastos registrados en ese periodo."
 NOT_ACTIVE = "Ese mes no tiene datos: la cuenta todavía no tenía actividad."
 UNREADABLE = "No se ha podido calcular el borrador de ese trimestre: hay un dato que no se puede leer."
 
@@ -81,4 +82,29 @@ def build_handlers(pool: "ConnectionPool[Connection[DictRow]]", clock: Clock) ->
         refs = repository.document_refs(conn, invoice_ids, expense_ids)
         return adapters.quarter_draft(params.anio, params.trimestre, drafts, refs, clock.now())
 
-    return {"resumen_mes": resumen_mes, "resumen_anio": resumen_anio, "borrador_trimestre": borrador_trimestre}
+    def buscar_facturas(conn: "Connection[DictRow]", params: Any) -> dict[str, Any]:
+        try:
+            filters = adapters.search_filters(params)
+        except adapters.FilterError as error:
+            raise ToolFailure("invalid_params", str(error)) from None
+        rows = repository.search_documents(conn, filters, params.limite + 1)
+        totals = repository.search_totals(conn, filters)
+        return adapters.search_result(rows, totals, params.limite, filters, clock.now())
+
+    def gastos_por_categoria(conn: "Connection[DictRow]", params: Any) -> dict[str, Any]:
+        try:
+            start, end = adapters.period_bounds(params.anio, params.mes, params.trimestre, today_in_madrid(clock))
+        except adapters.PeriodError as error:
+            raise ToolFailure("invalid_params", str(error)) from None
+        rows = repository.expenses_by_category(conn, start, end)
+        if not rows:
+            raise ToolFailure("no_data", NO_EXPENSES)
+        return adapters.category_summary(params.anio, params.mes, params.trimestre, rows, clock.now())
+
+    return {
+        "buscar_facturas": buscar_facturas,
+        "resumen_mes": resumen_mes,
+        "resumen_anio": resumen_anio,
+        "borrador_trimestre": borrador_trimestre,
+        "gastos_por_categoria": gastos_por_categoria,
+    }

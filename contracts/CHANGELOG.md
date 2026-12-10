@@ -3,6 +3,18 @@
 Versionado semántico. Dentro de una versión mayor solo se añaden campos opcionales (los receptores ignoran los
 que no conocen). Un cambio incompatible crea un directorio nuevo (`v2/`) y avisa a cuadre-agents antes de fusionarse.
 
+## Sin cambio de versión · 2026-12-09
+
+**C3 · El servidor MCP de solo lectura está implementado** (SPEC-W-011, ADR-0013): `POST /mcp` de cuadre-web, JSON-RPC propio sin sesión ni SSE, con `Authorization: Bearer <X-User-Token>`.
+No cambia ningún esquema ni `tools.json`, así que la versión sigue siendo la 1.2.0 y cuadre-agents no necesita una nueva. Lo que el contrato dejaba abierto y ahora está fijado:
+
+- **Versiones de protocolo** que acepta `initialize`: `2025-06-18` y `2025-03-26` (si se pide otra, responde `2025-06-18`). Probado con el cliente oficial `mcp` 2.3.0.
+- **Errores:** `invalid_params`, `no_data` e `internal` llegan como resultado con `isError: true` (en `content` y `structuredContent`); un token no válido o caducado es `401` y una cuenta que no es de `usuario` activo, `403`.
+- **`no_data`:** solo cuando el periodo pedido de `resumen_mes`, `resumen_anio` o `gastos_por_categoria` no tiene ningún documento. Un trimestre sin actividad de `borrador_trimestre` es un borrador con resultado `cero`; una búsqueda sin coincidencias de `buscar_facturas`, una lista vacía con totales a cero.
+- **`resultado_cents`** de `borrador_trimestre` es el importe absoluto y `resultado_tipo` su signo; `cero` va siempre con importe 0.
+- **`buscar_facturas`:** `totales_emitidas` y `totales_gastos` son `null` si el `tipo` o un filtro que solo vale para facturas (`ambito`, `estado_cobro`) excluyen esa clase, y ceros si entra y no hay coincidencias; el texto de `cliente` se busca literal y sin distinguir mayúsculas; `retencion_cents` de un gasto es la retención que lleva guardada.
+- Los ejemplos de `examples/mcp/` (uno por herramienta) no cambian.
+
 ## [1.2.0] · 2026-11-17
 
 Compatible hacia atrás para quien envía; **cuadre-agents debe implementar `PUT /v1/knowledge`** (hasta entonces la web solo usa su cliente simulado).

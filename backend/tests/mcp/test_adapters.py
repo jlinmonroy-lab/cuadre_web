@@ -9,7 +9,13 @@ import pytest
 from cuadre.closing.models import ClientTotalsOut, MonthlyClosing
 from cuadre.mcp import adapters
 from cuadre.quarters.models import Box130, Box303, Item130, Item303, Modelo130, Modelo303
-from cuadre_contracts.mcp_tools import BorradorTrimestreOutput, ResumenPeriodoOutput
+from cuadre.validators.categories import LABELS, ExpenseCategory
+from cuadre_contracts.mcp_tools import (
+    BorradorTrimestreOutput,
+    BuscarFacturasOutput,
+    GastosPorCategoriaOutput,
+    ResumenPeriodoOutput,
+)
 
 AS_OF = datetime(2026, 11, 13, 8, 0, tzinfo=UTC)
 INVOICE = "11111111-1111-4111-8111-111111111111"
@@ -329,3 +335,234 @@ def test_the_document_ids_are_listed_once_by_kind_and_a_previous_quarter_is_not_
     other = draft303()
     other.boxes[0].items.append(item303("invoice", OTHER, "2026-002"))
     assert adapters.document_ids([other, draft303()]) == ([INVOICE, OTHER], [EXPENSE])
+
+
+# --- buscar_facturas ---------------------------------------------------------------------------------------------------------------
+
+
+def params(**over: Any) -> SimpleNamespace:
+    values: dict[str, Any] = {
+        "tipo": "todas",
+        "desde": None,
+        "hasta": None,
+        "cliente": None,
+        "ambito": None,
+        "estado_cobro": None,
+        "limite": 20,
+    }
+    return SimpleNamespace(**{**values, **over})
+
+
+def test_the_default_filters_search_everything() -> None:
+    assert adapters.search_filters(params()) == {
+        "desde": None, "hasta": None, "cliente": None, "ambito": None, "cobro": None, "want_invoices": True, "want_expenses": True,
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("over", "expected"),
+    [
+        ({"tipo": "emitida"}, {"want_invoices": True, "want_expenses": False}),
+        ({"tipo": "gasto"}, {"want_invoices": False, "want_expenses": True}),
+        ({"ambito": "ue"}, {"want_invoices": True, "want_expenses": False, "ambito": "eu"}),
+        ({"ambito": "nacional"}, {"ambito": "national", "want_expenses": False}),
+        ({"ambito": "fuera_ue"}, {"ambito": "non_eu", "want_expenses": False}),
+        ({"estado_cobro": "cobrada"}, {"cobro": True, "want_expenses": False}),
+        ({"estado_cobro": "pendiente"}, {"cobro": False, "want_expenses": False}),
+        (
+            {"tipo": "emitida", "estado_cobro": "pendiente"},
+            {"cobro": False, "want_invoices": True, "want_expenses": False},
+        ),
+    ],
+)
+def test_scope_and_payment_state_leave_the_expenses_out_and_use_the_database_vocabulary(
+    over: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    filters = adapters.search_filters(params(**over))
+    assert {key: filters[key] for key in expected} == expected
+
+
+def test_the_client_text_is_trimmed() -> None:
+    assert adapters.search_filters(params(cliente="  Estudio %  "))["cliente"] == "Estudio %"
+
+
+@pytest.mark.parametrize(
+    ("over", "fragment"),
+    [
+        ({"desde": date(2026, 10, 1), "hasta": date(2026, 9, 1)}, "«desde»"),
+        ({"tipo": "gasto", "ambito": "ue"}, "«ambito» y «estado_cobro»"),
+        ({"tipo": "gasto", "estado_cobro": "cobrada"}, "«ambito» y «estado_cobro»"),
+        ({"cliente": "   "}, "«cliente»"),
+    ],
+)
+def test_an_incoherent_filter_is_a_filter_error_that_does_not_echo_values(over: dict[str, Any], fragment: str) -> None:
+    with pytest.raises(adapters.FilterError) as caught:
+        adapters.search_filters(params(**over))
+    assert fragment in str(caught.value) and "2026" not in str(caught.value)
+
+
+def hit(kind: str, ident: str, **over: Any) -> dict[str, Any]:
+    emitted = kind == "emitida"
+    values: dict[str, Any] = {
+        "tipo": kind, "id": ident, "fecha": date(2026, 9, 3), "numero": "2026-001" if emitted else "F-77",
+        "contraparte": "Estudio Norte" if emitted else "Papelería Sol", "ambito": "national" if emitted else None,
+        "base_cents": 1_000, "vat_cents": 210, "retencion_cents": 150 if emitted else 0, "total_cents": 1_060 if emitted else 1_210,
+        "cobrada": True if emitted else None,
+    }  # fmt: skip
+    return {**values, **over}
+
+
+def test_the_search_result_maps_each_document_to_the_contract_and_marks_the_truncation() -> None:
+    rows = [hit("emitida", INVOICE), hit("gasto", EXPENSE), hit("emitida", OTHER, cobrada=None, base_cents=-500)]
+    filters = adapters.search_filters(params())
+    totals = {
+        "emitida": {"n": 5, "base_cents": 9, "vat_cents": 8, "retencion_cents": 7, "total_cents": 10},
+        "gasto": {"n": 1, "base_cents": 1_000, "vat_cents": 210, "retencion_cents": 0, "total_cents": 1_210},
+    }
+    out = adapters.search_result(rows, totals, 2, filters, AS_OF)
+    assert out["truncado"] is True and [i["id"] for i in out["items"]] == [
+        INVOICE,
+        EXPENSE,
+    ]  # la fila de más solo avisa
+    emitted, spent = out["items"]
+    assert (emitted["tipo"], emitted["ambito"], emitted["cobrada"], emitted["numero"], emitted["iva_cents"]) == (
+        "emitida",
+        "nacional",
+        True,
+        "2026-001",
+        210,
+    )
+    assert (spent["tipo"], spent["ambito"], spent["cobrada"], spent["numero"], spent["retencion_cents"]) == (
+        "gasto",
+        None,
+        None,
+        "F-77",
+        0,
+    )
+    assert out["totales_emitidas"] == {
+        "n": 5,
+        "base_cents": 9,
+        "iva_cents": 8,
+        "retencion_cents": 7,
+        "total_cents": 10,
+    }  # los de todas, no los de las filas
+    assert adapters.search_result(rows, totals, 3, filters, AS_OF)["truncado"] is False
+    validated = BuscarFacturasOutput.model_validate(out)
+    no_floats(validated.model_dump(mode="json"))
+
+
+def test_the_excluded_class_has_null_totals_and_the_included_one_without_matches_has_zeros() -> None:
+    zero = {"n": 0, "base_cents": 0, "iva_cents": 0, "retencion_cents": 0, "total_cents": 0}
+    only_invoices = adapters.search_result([], {}, 20, adapters.search_filters(params(ambito="ue")), AS_OF)
+    assert (
+        only_invoices["totales_emitidas"] == zero
+        and only_invoices["totales_gastos"] is None
+        and only_invoices["items"] == []
+    )
+    only_expenses = adapters.search_result([], {}, 20, adapters.search_filters(params(tipo="gasto")), AS_OF)
+    assert only_expenses["totales_emitidas"] is None and only_expenses["totales_gastos"] == zero
+    both = adapters.search_result([], {}, 20, adapters.search_filters(params()), AS_OF)
+    assert both["totales_emitidas"] == zero and both["totales_gastos"] == zero and both["truncado"] is False
+
+
+# --- gastos_por_categoria ----------------------------------------------------------------------------------------------------------
+
+
+TODAY = date(2026, 11, 13)
+
+
+@pytest.mark.parametrize(
+    ("year", "month", "quarter", "expected"),
+    [
+        (2026, None, None, (date(2026, 1, 1), date(2027, 1, 1))),
+        (2025, None, None, (date(2025, 1, 1), date(2026, 1, 1))),
+        (2026, 2, None, (date(2026, 2, 1), date(2026, 3, 1))),
+        (2025, 12, None, (date(2025, 12, 1), date(2026, 1, 1))),
+        (2026, 11, None, (date(2026, 11, 1), date(2026, 12, 1))),
+        (2026, None, 1, (date(2026, 1, 1), date(2026, 4, 1))),
+        (2026, None, 3, (date(2026, 7, 1), date(2026, 10, 1))),
+        (2026, None, 4, (date(2026, 10, 1), date(2027, 1, 1))),
+        (2025, None, 4, (date(2025, 10, 1), date(2026, 1, 1))),
+    ],
+)
+def test_the_period_is_the_year_the_month_or_the_quarter(
+    year: int, month: int | None, quarter: int | None, expected: tuple[date, date]
+) -> None:
+    assert adapters.period_bounds(year, month, quarter, TODAY) == expected
+
+
+@pytest.mark.parametrize(("year", "month", "quarter"), [(2026, 12, None), (2027, None, None), (2027, 1, None)])
+def test_a_period_that_has_not_started_is_an_error(year: int, month: int | None, quarter: int | None) -> None:
+    with pytest.raises(adapters.PeriodError, match="todavía no ha empezado"):
+        adapters.period_bounds(year, month, quarter, TODAY)
+
+
+def test_the_current_quarter_and_month_are_valid() -> None:
+    assert adapters.period_bounds(2026, None, 4, TODAY)[0] == date(2026, 10, 1)
+    assert adapters.period_bounds(2026, 11, None, TODAY)[0] == date(2026, 11, 1)
+    assert adapters.period_bounds(2026, None, None, TODAY)[0] == date(2026, 1, 1)
+
+
+def test_a_month_and_a_quarter_together_are_an_error() -> None:
+    with pytest.raises(adapters.PeriodError, match="«mes» o «trimestre»"):
+        adapters.period_bounds(2026, 3, 1, TODAY)
+
+
+def category_rows() -> list[dict[str, Any]]:
+    return [
+        {
+            "category": "supplies",
+            "n": 1,
+            "base_cents": 3_000,
+            "vat_cents": 630,
+            "withholding_cents": 0,
+            "total_cents": 3_630,
+        },
+        {
+            "category": "software",
+            "n": 3,
+            "base_cents": 25_000,
+            "vat_cents": 5_250,
+            "withholding_cents": 0,
+            "total_cents": 30_250,
+        },
+        {
+            "category": "advisory",
+            "n": 1,
+            "base_cents": 20_000,
+            "vat_cents": 4_200,
+            "withholding_cents": 3_000,
+            "total_cents": 21_200,
+        },
+    ]
+
+
+def test_the_category_summary_has_spanish_names_is_ordered_by_total_and_adds_up() -> None:
+    out = adapters.category_summary(2026, None, 4, category_rows(), AS_OF)
+    assert [c["categoria"] for c in out["categorias"]] == [
+        LABELS[ExpenseCategory.software],
+        LABELS[ExpenseCategory.advisory],
+        LABELS[ExpenseCategory.supplies],
+    ]
+    assert [c["total_cents"] for c in out["categorias"]] == [30_250, 21_200, 3_630]
+    assert out["total"] == {
+        "n": 5,
+        "base_cents": 48_000,
+        "iva_cents": 10_080,
+        "retencion_cents": 3_000,
+        "total_cents": 55_080,
+    }
+    assert (out["anio"], out["mes"], out["trimestre"], out["moneda"]) == (2026, None, 4, "EUR")
+    validated = GastosPorCategoriaOutput.model_validate(out)
+    no_floats(validated.model_dump(mode="json"))
+
+
+def test_equal_totals_are_ordered_by_name_and_an_unknown_category_is_an_error() -> None:
+    rows = [
+        {"category": "supplies", "n": 1, "base_cents": 1, "vat_cents": 0, "withholding_cents": 0, "total_cents": 100},
+        {"category": "software", "n": 1, "base_cents": 1, "vat_cents": 0, "withholding_cents": 0, "total_cents": 100},
+    ]
+    names = [c["categoria"] for c in adapters.category_summary(2026, None, None, rows, AS_OF)["categorias"]]
+    assert names == sorted(names)
+    with pytest.raises(ValueError):
+        adapters.category_summary(2026, None, None, [{**rows[0], "category": "inventada"}], AS_OF)

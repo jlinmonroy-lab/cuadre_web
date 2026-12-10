@@ -134,7 +134,8 @@ def test_an_output_that_does_not_validate_is_internal_and_not_delivered(mcp: Mcp
     assert result["structuredContent"]["code"] == "internal" and "2026" not in result["structuredContent"]["message"]
 
 
-def test_a_tool_without_reads_yet_answers_internal_and_not_available(mcp: McpApi, audit: Audit) -> None:
+def test_a_tool_without_a_registered_read_answers_internal_and_not_available(mcp: McpApi, audit: Audit) -> None:
+    mcp.serve({})  # el registro de lecturas vacío: ninguna herramienta tiene lectura
     result = result_of(mcp.call("gastos_por_categoria", {"anio": 2026}, mcp.token(mcp.cast.alicia)))
     assert result["isError"] is True and result["structuredContent"]["code"] == "internal"
     assert "no está disponible" in result["structuredContent"]["message"]

@@ -5,11 +5,12 @@ pantallas), lo renombra al vocabulario del contrato y lo devuelve como diccionar
 del backend se leen por atributos (sin importarlos) para que este módulo siga sin Pydantic, base de datos ni reloj: `as_of` entra como parámetro.
 """
 
-from collections.abc import Iterable, Sequence
-from datetime import UTC, datetime
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC, date, datetime
 from typing import Any
 
-from cuadre.clients.scope import to_mcp_scope
+from cuadre.clients.scope import from_mcp_scope, to_mcp_scope
+from cuadre.validators.categories import LABELS, ExpenseCategory
 
 _STATUS = {"closed": "cerrado", "in_progress": "en_curso", "pending": "en_curso"}
 _ITEM_KIND = {"invoice": "emitida", "expense": "gasto"}  # el `quarter` de la casilla 05 del 130 no es un documento
@@ -168,6 +169,146 @@ def quarter_draft(
         "orientativo": True,
         "aviso": first.notes[0],
         "modelos": models,
+        "moneda": "EUR",
+        "as_of": _instant(as_of),
+    }
+
+
+# --- buscar_facturas ----------------------------------------------------------------------------------------------------------------
+
+
+class FilterError(ValueError):
+    """Un filtro de la búsqueda no es válido. El texto va al modelo: en español y sin repetir el valor recibido."""
+
+
+def search_filters(params: Any) -> dict[str, Any]:
+    """Los filtros de `buscar_facturas` listos para la consulta. Lanza `FilterError` si la combinación no tiene sentido (D-09).
+
+    `ambito` y `estado_cobro` solo existen en las facturas emitidas ordinarias: con `tipo=gasto` son un error, y con `tipo=todas` dejan fuera los gastos.
+    """
+    if params.desde is not None and params.hasta is not None and params.desde > params.hasta:
+        raise FilterError("«desde» no puede ser posterior a «hasta».")
+    if params.tipo == "gasto" and (params.ambito is not None or params.estado_cobro is not None):
+        raise FilterError("«ambito» y «estado_cobro» solo se aplican a las facturas emitidas.")
+    client = None
+    if params.cliente is not None:
+        client = params.cliente.strip()
+        if not client:
+            raise FilterError("«cliente» no puede estar vacío.")
+    only_invoices = params.ambito is not None or params.estado_cobro is not None
+    return {
+        "desde": params.desde,
+        "hasta": params.hasta,
+        "cliente": client,
+        "ambito": from_mcp_scope(params.ambito),
+        "cobro": None if params.estado_cobro is None else params.estado_cobro == "cobrada",
+        "want_invoices": params.tipo != "gasto",
+        "want_expenses": params.tipo != "emitida" and not only_invoices,
+    }
+
+
+def _totals(found: Mapping[str, int] | None) -> dict[str, int]:
+    found = found or {}
+    return {
+        "n": found.get("n", 0),
+        "base_cents": found.get("base_cents", 0),
+        "iva_cents": found.get("vat_cents", 0),
+        "retencion_cents": found.get("retencion_cents", 0),
+        "total_cents": found.get("total_cents", 0),
+    }
+
+
+def _document(row: Mapping[str, Any]) -> dict[str, Any]:
+    emitted = row["tipo"] == "emitida"
+    return {
+        "id": str(row["id"]),
+        "tipo": row["tipo"],
+        "numero": row["numero"],
+        "fecha": row["fecha"],
+        "contraparte": row["contraparte"],
+        "ambito": to_mcp_scope(row["ambito"]) if emitted else None,
+        "base_cents": row["base_cents"],
+        "iva_cents": row["vat_cents"],
+        "retencion_cents": row["retencion_cents"],
+        "total_cents": row["total_cents"],
+        "cobrada": row["cobrada"] if emitted else None,
+    }
+
+
+def search_result(
+    rows: Sequence[Mapping[str, Any]],
+    totals: Mapping[str, Mapping[str, int]],
+    limit: int,
+    filters: Mapping[str, Any],
+    as_of: datetime,
+) -> dict[str, Any]:
+    """El resultado de `buscar_facturas`. `rows` trae hasta `limit + 1` filas: la de más solo avisa de `truncado`. Los totales son los de TODAS las coincidencias;
+    una clase que el `tipo` o un filtro de facturas excluyen es `null`, y una que entra sin coincidencias, ceros."""
+    return {
+        "items": [_document(row) for row in rows[:limit]],
+        "totales_emitidas": _totals(totals.get("emitida")) if filters["want_invoices"] else None,
+        "totales_gastos": _totals(totals.get("gasto")) if filters["want_expenses"] else None,
+        "truncado": len(rows) > limit,
+        "moneda": "EUR",
+        "as_of": _instant(as_of),
+    }
+
+
+# --- gastos_por_categoria -----------------------------------------------------------------------------------------------------------
+
+
+class PeriodError(ValueError):
+    """El periodo pedido no se puede resolver o todavía no ha empezado. El texto va al modelo."""
+
+
+def period_bounds(year: int, month: int | None, quarter: int | None, today: date) -> tuple[date, date]:
+    """El periodo `[inicio, fin)` de un año, un mes o un trimestre; sin mes ni trimestre, el año completo. Uno que todavía no ha empezado es un error."""
+    if month is not None and quarter is not None:
+        raise PeriodError("Indica «mes» o «trimestre», no ambos.")
+    if month is not None:
+        start = date(year, month, 1)
+        end = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    elif quarter is not None:
+        first = 3 * (quarter - 1) + 1
+        start = date(year, first, 1)
+        end = date(year + 1, 1, 1) if quarter == 4 else date(year, first + 3, 1)
+    else:
+        start, end = date(year, 1, 1), date(year + 1, 1, 1)
+    if start > today:
+        raise PeriodError("Ese periodo todavía no ha empezado.")
+    return start, end
+
+
+def category_summary(
+    year: int, month: int | None, quarter: int | None, rows: Sequence[Mapping[str, Any]], as_of: datetime
+) -> dict[str, Any]:
+    """El gasto por categoría de un periodo: base, cuota de IVA soportado, total guardado y número de gastos, con el nombre en español, de más a menos total y,
+    a igualdad, por nombre. `total` suma las categorías (el contrato no lleva retención por categoría: va solo en el total)."""
+    categories = sorted(
+        (
+            {
+                "categoria": LABELS[ExpenseCategory(row["category"])],
+                "base_cents": row["base_cents"],
+                "iva_cents": row["vat_cents"],
+                "total_cents": row["total_cents"],
+                "n": row["n"],
+            }
+            for row in rows
+        ),
+        key=lambda c: (-c["total_cents"], c["categoria"]),
+    )
+    return {
+        "anio": year,
+        "mes": month,
+        "trimestre": quarter,
+        "categorias": categories,
+        "total": {
+            "n": sum(row["n"] for row in rows),
+            "base_cents": sum(row["base_cents"] for row in rows),
+            "iva_cents": sum(row["vat_cents"] for row in rows),
+            "retencion_cents": sum(row["withholding_cents"] for row in rows),
+            "total_cents": sum(row["total_cents"] for row in rows),
+        },
         "moneda": "EUR",
         "as_of": _instant(as_of),
     }

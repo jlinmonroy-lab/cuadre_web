@@ -405,3 +405,19 @@ Se anota aquí quién la pasó, cuándo, con qué combinación y qué encontró;
 - **Pendientes de la persona, no bloqueantes:**
   - marcar «Accesibilidad y Lighthouse» como comprobación obligatoria en la protección de `main` (D-08);
   - la comprobación manual con lector de pantalla del Anexo C (D-09).
+
+### B.7 Tercer CI del PR #5 · el 404 intermitente de `auth.spec.ts` · 2026-12-10
+
+- **Run 48636547732**, sobre `2ad723d`, que solo cambia la spec y `tasks.json`. Cinco trabajos en verde y «E2E: Playwright» en rojo por `auth.spec.ts`:
+  - «cerrar sesión» en webkit-1440: falla también en el reintento, con tres `Failed to load resource: 404` en `/login`;
+  - «restablecer la contraseña» en chromium-1440: pasa en el reintento, con dos en `/`.
+- **Es el intermitente de SPEC-W-009 y SPEC-W-012**, ajeno a esta spec.
+  - **Lectura corregida:** `(en …)` es la **ruta del recurso** que dio 404, no la página. El 404 es de `/login` al cerrar sesión y de `/` al entrar.
+  - **Qué no se sabe:** si era la petición RSC (`?_rsc`) o la página entera.
+- **Diagnóstico añadido** (`watchBrowserErrors`, en `e2e/helpers/fixtures.ts`): cada «Failed to load resource» lleva la lista de respuestas con estado ≥ 400 de la prueba, como `404 /login?_rsc`.
+  - **Sin datos sensibles:** sin dominio y sin la query (solo `?…` o `?_rsc`), así que no se registran códigos, tokens ni firmas.
+  - **Prueba:** `browser-errors.spec.ts` lo fija con una imagen inexistente en Chromium y WebKit; Firefox no escribe ese 404 en la consola y se omite.
+  - **Mutación:** detectada, porque sin anotar las respuestas la prueba falla.
+- **En local:** las dos pruebas pasan 3 de 3 en chromium-1440 y webkit-1440, y no se reproduce.
+- **Qué queda:** relanzar el trabajo. Cuando vuelva a salir con la ruta y la query, se arregla en un cambio aparte.
+

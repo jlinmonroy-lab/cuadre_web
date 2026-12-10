@@ -46,3 +46,28 @@ test("cualquier otro error sigue contando, también en WebKit", async ({ page })
 
   expect(errors()).toEqual([...others.map((message) => `pageerror: ${message}`), `console.error: ${CANCELLED}`]);
 });
+
+test("un recurso que da 404 sigue contando y el mensaje nombra su ruta y su estado, sin la query", async ({ page, browserName }) => {
+  await page.goto("/login");
+  const errors = watchBrowserErrors(page);
+
+  const logged = page
+    .waitForEvent("console", { predicate: (message) => message.type() === "error" && message.text().includes("Failed to load resource"), timeout: 5_000 })
+    .catch(() => null);
+  const answered = page.waitForResponse((response) => response.url().includes("/no-existe-e2e.png"));
+  await page.evaluate(() => {
+    const image = document.createElement("img");
+    image.src = "/no-existe-e2e.png?token=secreto-sintetico";
+    image.alt = "";
+    document.body.append(image);
+  });
+  expect((await answered).status()).toBe(404);
+  // Firefox no escribe en la consola el 404 de una imagen; Chromium y WebKit sí, y es el mensaje que sale en el CI.
+  test.skip(!(await logged), `${browserName} no registra en la consola el 404 de un recurso`);
+
+  const problems = errors();
+  expect(problems).toHaveLength(1);
+  // `(en …)` es la ruta del recurso que falló (no la página); la lista dice además su estado y si llevaba query o era una precarga RSC.
+  expect(problems[0]).toMatch(/^console\.error: Failed to load resource: .*404.*\(en \/no-existe-e2e\.png; respuestas con error: 404 \/no-existe-e2e\.png\?…\)$/);
+  expect(problems[0]).not.toContain("secreto-sintetico");
+});

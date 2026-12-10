@@ -31,11 +31,41 @@ function locationOf(url: string): string {
 }
 
 /**
+ * `<estado> <ruta>` de una respuesta con error, sin dominio y sin query: una query puede llevar un `code=`, un token o una firma, que no
+ * van al registro. Solo se dice si la había (`?…`) y si era una precarga RSC (`?_rsc`).
+ */
+function failedResponse(status: number, url: string): string {
+  try {
+    const { pathname, searchParams, search } = new URL(url);
+    return `${status} ${pathname}${searchParams.has("_rsc") ? "?_rsc" : search ? "?…" : ""}`;
+  } catch {
+    return `${status} ?`;
+  }
+}
+
+const FAILED_TO_LOAD = "Failed to load resource";
+
+/**
+ * Añade a un «Failed to load resource» las respuestas con error vistas en la prueba. `(en …)` ya da la ruta del recurso (no la página),
+ * pero no si era una petición RSC (`?_rsc`) o la página entera, que es lo que falta para entender el 404 intermitente de `auth.spec.ts`
+ * en `/login` y en `/` (SPEC-W-009, W-012 y W-016 B.6).
+ */
+function withFailedResponses(problem: string, failed: string[]): string {
+  if (!problem.includes(FAILED_TO_LOAD) || failed.length === 0) return problem;
+  const list = `respuestas con error: ${[...new Set(failed)].join(", ")}`;
+  return problem.endsWith(")") && problem.includes(" (en ") ? `${problem.slice(0, -1)}; ${list})` : `${problem} (${list})`;
+}
+
+/**
  * Vigila al navegador: devuelve una función que da los errores vistos hasta ahora, un `console.error` o una excepción de página (p. ej. un
  * error de hidratación) salvo la precarga RSC cancelada de arriba. Las pruebas fallan si no está vacía.
  */
 export function watchBrowserErrors(page: Page): () => string[] {
   const problems: string[] = [];
+  const failed: string[] = [];
+  page.on("response", (response) => {
+    if (response.status() >= 400) failed.push(failedResponse(response.status(), response.url()));
+  });
   page.on("console", async (message) => {
     if (message.type() !== "error") return;
     // Firefox y WebKit escriben «JSHandle@object» cuando se registra un objeto (p. ej. un `Error`): se lee su texto para poder diagnosticarlo en el CI.
@@ -58,7 +88,8 @@ export function watchBrowserErrors(page: Page): () => string[] {
   });
   page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
   const webkit = page.context().browser()?.browserType().name() === "webkit";
-  return () => (webkit ? problems.filter((problem) => !CANCELLED_PREFETCH.test(problem)) : [...problems]);
+  return () =>
+    (webkit ? problems.filter((problem) => !CANCELLED_PREFETCH.test(problem)) : problems).map((problem) => withFailedResponses(problem, failed));
 }
 
 /**

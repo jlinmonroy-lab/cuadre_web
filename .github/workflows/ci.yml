@@ -123,3 +123,42 @@ jobs:
             frontend/test-results
           retention-days: 7
           if-no-files-found: ignore
+
+  a11y:
+    # SPEC-W-016 D-08: los flujos clave a 390 y 1.440 px en los tres motores (también con teclado y movimiento reducido), el barrido de anchos y
+    # Lighthouse (accesibilidad y buenas prácticas ≥ 90). Aparte del E2E, que ya rozaba su límite; esas specs no corren allí (playwright.config.ts).
+    name: "Accesibilidad y Lighthouse"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-env
+      - uses: ./.github/actions/local-stack
+      - name: Dependencias del frontend
+        run: npm --prefix frontend ci
+      - name: Navegadores de Playwright
+        run: npm --prefix frontend exec -- playwright install --with-deps chromium firefox webkit
+      - name: Flujos clave y anchos intermedios
+        run: npm --prefix frontend run test:a11y
+      - name: Lighthouse
+        run: npm --prefix frontend run test:lighthouse
+      - name: Informes de Lighthouse (siempre)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lighthouse
+          path: frontend/test-results/lighthouse
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Informe de Playwright (solo si falla)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-a11y
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7
+          if-no-files-found: ignore

@@ -211,7 +211,7 @@ La secuencia termina con código 0 en local y en el CI; el trabajo nuevo está e
 2. `helpers/a11y.ts` y axe en `responsive.spec.ts`; corregir las infracciones que salgan (AC-05, AC-10). **Hecho** (2026-12-10, B.1).
 3. Páginas que faltaban, etiquetas con sesión y barrido de anchos (AC-06 a AC-08). **Hecho** (2026-12-10, B.2).
 4. `flujos-clave.spec.ts`: los tres flujos a dos anchos, con teclado y con movimiento reducido (AC-01 a AC-04, AC-11). **Hecho** (2026-12-10, B.3).
-5. `lighthouse.spec.ts` y el trabajo de CI nuevo (AC-09, AC-12).
+5. `lighthouse.spec.ts` y el trabajo de CI nuevo (AC-09, AC-12). **Hecho** (2026-12-10, B.4; el CI se verá en el PR).
 6. Correcciones hasta los umbrales de Lighthouse y de axe en todos los motores.
 7. Mutaciones (quitar una etiqueta, el contorno de foco, un `aria-*`, bajar un contraste, forzar un desbordamiento a 390 px), matriz criterio→prueba y cierre con el CI en verde.
 
@@ -337,3 +337,37 @@ Se anota aquí quién la pasó, cuándo, con qué combinación y qué encontró;
   - sin las dos protecciones de movimiento reducido (la regla global y `motion-reduce:animate-none`).
 
   Quitar solo la regla global es equivalente, porque el indicador ya lleva `motion-reduce:animate-none`.
+
+### B.4 Hito 5 · Lighthouse desde Playwright y trabajo de CI «Accesibilidad y Lighthouse» · 2026-12-10
+
+- **Dependencia:** `lighthouse` **13.8.0** (devDependency fijada; Node ≥ 22.19, el CI usa Node 24).
+- **`frontend/e2e/helpers/lighthouse.ts`:**
+  - **Cómo mide:** `audit(url, forma, nombre, sesión)` lanza un Chromium con **contexto persistente**, que es el contexto por defecto, y con puerto de depuración. Le añade las cookies de la sesión, porque Lighthouse abre su pestaña en ese contexto. Mide accesibilidad, buenas prácticas y rendimiento con el perfil móvil (390×844) o de escritorio (1.440×900).
+  - **Qué guarda:** el informe HTML y JSON en `test-results/lighthouse/`. Devuelve las notas y la ruta final medida.
+  - **Umbrales:** `THRESHOLDS = { accessibility: 90, bestPractices: 90 }` (D-01).
+  - **Si falla:** `failedAudits` nombra las reglas que no pasan, sin datos de la cuenta.
+- **`frontend/e2e/lighthouse.spec.ts`** (AC-09), solo en `chromium-1440`:
+  - **Pantallas:** las nueve de §5.3, en móvil y en escritorio: `/login` sin sesión y, con la sesión de la cuenta del worker, `/inicio`, `/facturas`, `/gastos`, `/gastos/nuevo`, `/trimestres`, `/trimestres?model=130`, una factura recién emitida y un documento en revisión que lee el agente de E2E.
+  - **Comprobaciones:** que lo medido es la pantalla pedida (sin sesión acabaría en `/login` y también sacaría 100) y los umbrales.
+  - **Resultado:** las notas van anotadas en el informe de la prueba.
+- **Separación de las baterías** (D-08), sin variables de entorno en los scripts, que no se escriben igual en Windows y en Linux:
+  - **Configuración:** `playwright.config.ts` define `A11Y_SPECS` (`flujos-clave`, `anchos` y `lighthouse`). Si se carga a través de `playwright.a11y.config.ts` (o con `PW_SUITE=a11y`), los proyectos solo recogen esas specs; si no, las ignoran. `playwright.a11y.config.ts` solo reexporta la configuración.
+  - **Scripts:** `npm run test:a11y` corre los flujos y los anchos; `npm run test:lighthouse` corre Lighthouse en `chromium-1440`.
+  - **`test:e2e`:** no cambia de comando, pero ya no recoge esas specs (`playwright test --list` no las nombra).
+- **CI:** trabajo nuevo `a11y`, «Accesibilidad y Lighthouse», con el mismo montaje que el E2E: pila local, `npm ci` y los tres navegadores.
+  - **Pasos:** `test:a11y` y `test:lighthouse`, con 40 minutos de límite.
+  - **Artefactos:** sube **siempre** el artefacto `lighthouse` (14 días) y el informe de Playwright solo si falla.
+  - **Merge:** está **pendiente de que la persona lo marque como obligatorio** en la protección de `main`, junto a «RLS (NFR-06)».
+  - **Primera ejecución:** el CI de verdad se ve al abrir el PR.
+- **Resultados en local** (dos pasadas completas):
+  - **Accesibilidad y buenas prácticas:** **100 en todas las pantallas y formas**, en las dos pasadas.
+  - **Rendimiento (sin umbral):**
+    - **Segunda pasada:** entre 79 y 100.
+    - **Más bajas:** `/trimestres` (81) y `/trimestres?model=130` (79) en escritorio, y `/gastos/[id]` en revisión (84 en escritorio).
+    - **Variación entre pasadas:** de hasta ±17 puntos sin cambios (`/gastos` en escritorio, de 82 a 99; `/trimestres` en escritorio, de 98 a 81). Esto confirma que D-01 hizo bien en no hacerlo bloqueante.
+  - **Otras baterías:** `test:a11y` dio 54 correctas (32 de flujos en los seis proyectos y 22 de anchos), y `lint` y `typecheck` terminaron con código 0.
+  - **`ci.yml`:** es YAML válido, con seis trabajos.
+- **Mutaciones:** 2 de 2 detectadas.
+  - **Umbral imposible** (accesibilidad 101): falla con «accesibilidad 100».
+  - **Sin las cookies de la sesión:** falla porque Lighthouse midió `/login?next=/inicio` en lugar de `/inicio`.
+- **Hito 6:** no hay ninguna corrección de Lighthouse pendiente, porque todo está en 100. Queda solo lo que salga del primer CI en Linux de los tres motores.

@@ -210,7 +210,7 @@ La secuencia termina con código 0 en local y en el CI; el trabajo nuevo está e
 1. Spec y `tasks.json`. **Hecho** (2026-12-10).
 2. `helpers/a11y.ts` y axe en `responsive.spec.ts`; corregir las infracciones que salgan (AC-05, AC-10). **Hecho** (2026-12-10, B.1).
 3. Páginas que faltaban, etiquetas con sesión y barrido de anchos (AC-06 a AC-08). **Hecho** (2026-12-10, B.2).
-4. `flujos-clave.spec.ts`: los tres flujos a dos anchos, con teclado y con movimiento reducido (AC-01 a AC-04, AC-11).
+4. `flujos-clave.spec.ts`: los tres flujos a dos anchos, con teclado y con movimiento reducido (AC-01 a AC-04, AC-11). **Hecho** (2026-12-10, B.3).
 5. `lighthouse.spec.ts` y el trabajo de CI nuevo (AC-09, AC-12).
 6. Correcciones hasta los umbrales de Lighthouse y de axe en todos los motores.
 7. Mutaciones (quitar una etiqueta, el contorno de foco, un `aria-*`, bajar un contraste, forzar un desbordamiento a 390 px), matriz criterio→prueba y cierre con el CI en verde.
@@ -291,3 +291,49 @@ Se anota aquí quién la pasó, cuándo, con qué combinación y qué encontró;
   - Un `aria-labelledby` a un id inexistente: axe no lo marca en una `<section>`.
   - `role="presentation"` en la lista de estados: el `aria-label` de la lista lo anula según las reglas de conflicto de ARIA.
 - **Lo que queda para el hito 5:** el trabajo E2E del CI corre estas pruebas en sus seis proyectos y añade unos minutos; el hito 5 mueve `anchos.spec.ts` al trabajo nuevo (D-08).
+
+### B.3 Hito 4 · Flujos clave de principio a fin, teclado y movimiento reducido · 2026-12-10
+
+- **`frontend/e2e/flujos-clave.spec.ts`** (nuevo). En cada paso, `checkStep` espera al `<title>` (Next.js lo pone al terminar una navegación del cliente), comprueba que no hay scroll horizontal y que todos los campos tienen etiqueta, y pasa axe.
+  - **AC-01 · Emitir factura**, en los seis proyectos: `/facturas`, «Nueva factura» con cliente, base y concepto, y la vista previa con el ámbito. Después `settle` y «Emitir factura». En el detalle, «Factura AAAA-N» y «Descargar PDF», cuyo enlace devuelve un PDF.
+  - **AC-02 · Subir gasto**, en los seis proyectos (US-011):
+    - En `/gastos`, el campo de foto lleva `capture="environment"` y `accept="image/*"`.
+    - Se sube **por ese campo** un PNG que lee el agente de E2E (`invoice_ok`) y se abre «Revisar».
+    - Con la revisión quieta (`settle`), «Registrar gasto» y la fila de Nubesoft S.L. en «Gastos registrados».
+  - **AC-03 · Ver trimestre**, en los seis proyectos: una factura nacional del trimestre. En el 303 se abre la casilla **07** (base al 21 %) con su enlace a la factura, y después el 130 por la navegación «Modelo».
+  - **AC-04 · Solo teclado**, en `chromium-1440` (D-05): los tres flujos sin un solo clic.
+    - **Cómo se avanza:** `tabTo` pulsa Tab hasta el control.
+    - **Foco visible:** compara su estilo con el de reposo. En el campo de foto oculto se mira su etiqueta-botón.
+    - **Orden:** comprueba que sigue el visual, más abajo o en la misma fila y a la derecha.
+    - **Factura:** el cliente se elige con las flechas y se emite con Intro.
+    - **Gasto:** «Hacer una foto» con Intro abre el selector de archivos; luego «Revisar» y «Registrar gasto» con Intro.
+    - **Trimestre:** la casilla se abre con Intro sobre su `summary`, y el 130 con Intro sobre su enlace.
+  - **AC-11 · Movimiento reducido**, en Chromium:
+    - **Control sin preferencia:** con «Leyendo…» en pantalla (`delay=6000`), el indicador gira más de 0,1 s por vuelta; así se comprueba que la prueba mide algo.
+    - **Con `reduce`:** el mismo indicador dura ≤ 0,01 s.
+    - **Sin el asistente:** no se usa, porque su presupuesto de envíos por cuenta ya está en 19 de 20.
+- **Defecto corregido en la interfaz** (WCAG 2.4.7, foco visible), en `components/documents/upload-panel.tsx`:
+  - **El fallo:** los botones «Elegir archivos» y «Hacer una foto» no enseñaban el foco del teclado.
+  - **La causa:** el foco del `input` oculto se pinta en su etiqueta con `peer-focus-visible:outline-2 outline-action`, pero la etiqueta lleva `buttonVariants`, que incluye `outline-none`. En Tailwind v4 eso deja el estilo del contorno en `none`, aunque tenga grosor y color.
+  - **La corrección:** añadir `peer-focus-visible/…:outline-solid`. No cambia nada con ratón.
+  - **Por qué no se vio antes:** lo encontró la prueba de teclado. axe no lo ve, porque no mide el foco.
+- **Ajustes de la batería:**
+  - **`expectEveryFieldLabelled`** (`helpers/layout.ts`, compartido con W-001 y W-002) acepta como etiquetado un campo con `labels`, con un `<label for>` con su id o dentro de un `<label>`, que es la misma definición de HTML.
+    - **Motivo:** WebKit a 1.440 px devolvió `labels` vacía dos veces, en la revisión del gasto y en el formulario de factura, con el `<label for>` en su sitio. Chromium, Firefox y axe no lo vieron.
+    - **Sigue detectando:** la mutación del campo de anotación sin etiqueta (B.2) sigue fallando, comprobado de nuevo.
+  - **`settle`** antes de emitir la factura (un clic se colgó una vez en Firefox a 390 px con la petición de la vista previa a medias) y antes de medir la revisión del gasto, que se refresca sola mientras se lee.
+  - **Errores de mi prueba**, corregidos en la prueba: la vista previa enseña el ámbito y no el nombre del cliente, y la base al 21 % es la casilla 07, no la 01.
+- **Resultados:**
+  - `flujos-clave.spec.ts` en los seis proyectos: **32 correctas** y 19 omitidas: el teclado fuera de `chromium-1440` y el movimiento reducido fuera de Chromium.
+  - WebKit, dos repeticiones de `flujos-clave.spec.ts` y `responsive.spec.ts`: **131 correctas**.
+  - `gastos-subida.spec.ts` en Chromium: 23 correctas.
+  - `lint`, `typecheck`, `build` y `check:bundle`: código 0.
+- **Mutaciones:** **6 de 6 detectadas**, recompilando la web:
+  - «Emitir factura» con `tabIndex={-1}`;
+  - el `:focus-visible` global sin contorno;
+  - los botones de subida sin `outline-solid` (el defecto corregido);
+  - el campo de foto sin `capture`, a 390 px;
+  - la hoja del 303 con `min-width` de 640 px, a 390 px;
+  - sin las dos protecciones de movimiento reducido (la regla global y `motion-reduce:animate-none`).
+
+  Quitar solo la regla global es equivalente, porque el indicador ya lleva `motion-reduce:animate-none`.

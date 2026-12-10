@@ -209,7 +209,7 @@ La secuencia termina con código 0 en local y en el CI; el trabajo nuevo está e
 
 1. Spec y `tasks.json`. **Hecho** (2026-12-10).
 2. `helpers/a11y.ts` y axe en `responsive.spec.ts`; corregir las infracciones que salgan (AC-05, AC-10). **Hecho** (2026-12-10, B.1).
-3. Páginas que faltaban, etiquetas con sesión y barrido de anchos (AC-06 a AC-08).
+3. Páginas que faltaban, etiquetas con sesión y barrido de anchos (AC-06 a AC-08). **Hecho** (2026-12-10, B.2).
 4. `flujos-clave.spec.ts`: los tres flujos a dos anchos, con teclado y con movimiento reducido (AC-01 a AC-04, AC-11).
 5. `lighthouse.spec.ts` y el trabajo de CI nuevo (AC-09, AC-12).
 6. Correcciones hasta los umbrales de Lighthouse y de axe en todos los motores.
@@ -261,3 +261,33 @@ Se anota aquí quién la pasó, cuándo, con qué combinación y qué encontró;
   - Las páginas de detalle y `/restablecer` (hito 3).
   - Las páginas con datos sembrados: las de esta pasada son las de las cuentas del worker, casi vacías. Los flujos clave del hito 4 miden axe con datos.
   - El tiempo del trabajo E2E del CI, que ya rozaba su límite: se vigila en el hito 5, que mueve pruebas al trabajo nuevo (D-08).
+
+### B.2 Hito 3 · Páginas de detalle, etiquetas con sesión y anchos intermedios · 2026-12-10
+
+- **`frontend/e2e/helpers/pages.ts`** (nuevo): las listas `ANONYMOUS_PAGES` y `SIGNED_IN_PAGES`, `NAV_BREAKPOINT` (901) y `expectShellInPlace(page, width)` (la comprobación de la barra que antes estaba dentro de `responsive.spec.ts`). Las comparten `responsive.spec.ts` y `anchos.spec.ts`.
+- **`responsive.spec.ts`:**
+  - **Etiquetas con sesión (AC-07):** las 18 páginas con sesión pasan por `expectPageReady`: título, sin scroll horizontal, la barra en su sitio, todos los campos etiquetados y axe.
+  - **Páginas de detalle (AC-06)**, con datos sembrados en cada prueba y los fixtures que ya había:
+    - `/facturas/[id]`: una factura emitida con `biller`.
+    - `/gastos/registrados/[id]`: un gasto de `ledger`.
+    - `/gastos/[id]`: un documento subido por el agente de E2E (`fixture:invoice_ok`), esperando a «Lectura completa».
+    - `/cartera/[ownerId]` y `/cartera/[ownerId]/facturas/[id]`: invitación aceptada por el gestor con `gestor`.
+    - `/admin/conocimiento/[id]`: un borrador con etiqueta única de `AdminApi`, que se descarta al terminar.
+  - **`/restablecer`:** sin enlace lleva a `/recuperar?aviso=enlace`, que se mide; con el enlace del correo (alta, recuperación y Mailpit) se mide el formulario «Elige una contraseña nueva».
+- **`frontend/e2e/anchos.spec.ts`** (nuevo, AC-08):
+  - Solo en `chromium-1440`: en los demás proyectos se omite con su motivo.
+  - Las 21 páginas de las listas se recorren a 768, 900, 901, 1.280 y 1.439 px de ancho y 900 de alto, recargando en cada ancho. En cada uno: sin scroll horizontal y con la barra superior hasta 900 px y la lateral desde 901.
+  - Una prueba más hace lo mismo con datos: el detalle de una factura a un cliente de la UE, el de un gasto con un concepto largo, y Gastos y Facturas con filas. Cubre el cambio de tarjetas a tabla que W-003 dejó sin probar.
+- **Interfaz:** **sin cambios**. Ninguna página de detalle ni ningún ancho intermedio tuvo scroll horizontal, campos sin etiqueta ni infracciones de axe.
+- **Resultados:**
+  - `responsive.spec.ts` y `anchos.spec.ts` en los seis proyectos: **205 correctas** y 110 omitidas (el barrido fuera de `chromium-1440`).
+  - `lint` y `typecheck`: código 0.
+- **Mutaciones:** **4 de 4 detectadas** en Chromium a 1.440 px, recompilando la web:
+  - **Desbordamiento solo entre 1.200 y 1.300 px:** lo detecta `anchos.spec.ts`, y `responsive.spec.ts` sigue pasando, que es lo que se quería probar.
+  - **Barra lateral desde 1.000 px:** la detecta `anchos.spec.ts` a 901 px.
+  - **Campo de anotación sin etiqueta** en la factura que ve el gestor.
+  - **Imagen sin texto alternativo** en el detalle de factura.
+- **Mutaciones descartadas por equivalentes:**
+  - Un `aria-labelledby` a un id inexistente: axe no lo marca en una `<section>`.
+  - `role="presentation"` en la lista de estados: el `aria-label` de la lista lo anula según las reglas de conflicto de ARIA.
+- **Lo que queda para el hito 5:** el trabajo E2E del CI corre estas pruebas en sus seis proyectos y añade unos minutos; el hito 5 mueve `anchos.spec.ts` al trabajo nuevo (D-08).

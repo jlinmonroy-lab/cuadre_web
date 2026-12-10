@@ -9,6 +9,9 @@ Reglas que importan:
   exista. Si el flujo se cierra antes (el navegador cortó), se guarda como `interrupted` con lo recibido, y eso se hace bajo un escudo de
   cancelación: sin él, un `await` dentro de un ámbito ya cancelado se cancela antes de empezar y no se guardaría nada.
 * **Nada de lo que escribe la persona o responde el agente llega a un registro** (D-13): solo identificadores, códigos, cifras y duraciones.
+* **Token MCP por turno** (SPEC-W-011 D-12): con el servidor MCP configurado, cada turno emite un token de 5 minutos para esta persona y esta
+  conversación DESPUÉS de leer el contexto y justo antes de abrir el flujo, y lo pasa al agente como `user_token`. Es una variable local: no se
+  guarda, no se registra y no sale en ningún evento.
 """
 
 import logging
@@ -31,15 +34,24 @@ from cuadre.core.auth import CurrentUser
 from cuadre.core.clock import Clock, today_in_madrid
 from cuadre.core.errors import ProblemError
 from cuadre.db import user_transaction
+from cuadre.mcp.config import McpConfig
+from cuadre.mcp.token import issue_token
 
 logger = logging.getLogger("cuadre.chat")
 
 
 class ChatService:
-    def __init__(self, pool: ConnectionPool[Connection[DictRow]], agents: AgentsClient, clock: Clock) -> None:
+    def __init__(
+        self,
+        pool: ConnectionPool[Connection[DictRow]],
+        agents: AgentsClient,
+        clock: Clock,
+        mcp: McpConfig | None = None,
+    ) -> None:
         self.pool = pool
         self.agents = agents
         self.clock = clock
+        self.mcp = mcp  # `None`: el chat sin herramientas de datos (`mcp_url` nulo y sin token)
 
     # --- Utilidades -----------------------------------------------------------------------------------------------------
 
@@ -87,7 +99,13 @@ class ChatService:
             )
             rows = repository.context_rows(conn, conversation)
             gestor = repository.has_gestor(conn)
-            request = rules.build_request(conversation, rows, has_gestor=gestor, today=today_in_madrid(self.clock))
+            request = rules.build_request(
+                conversation,
+                rows,
+                has_gestor=gestor,
+                today=today_in_madrid(self.clock),
+                mcp_url=self.mcp.public_url if self.mcp is not None else None,
+            )
             return Prepared(conversation, message_id, request, gestor)
 
         try:
@@ -119,7 +137,10 @@ class ChatService:
     ) -> AsyncIterator[bytes]:
         started = time.monotonic_ns()
         prepared = await run_in_threadpool(self._begin, user, conversation_id, message, limits.MESSAGES_PER_HOUR)
-        frames = self.agents.stream_chat(prepared.request, request_id=request_id)
+        user_token = None
+        if self.mcp is not None:  # después de leer el contexto (en `_begin`) y justo antes de abrir el flujo (D-12)
+            user_token = issue_token(self.mcp.secret, user.id, prepared.conversation_id, self.clock.now())
+        frames = self.agents.stream_chat(prepared.request, request_id=request_id, user_token=user_token)
         try:
             first = await anext(frames)
         except (AgentsError, StopAsyncIteration) as failure:

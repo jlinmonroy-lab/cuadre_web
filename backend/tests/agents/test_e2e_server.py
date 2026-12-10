@@ -484,11 +484,14 @@ def test_a_chat_body_that_breaks_the_contract_is_rejected(double: AgentsServer) 
         assert post_chat(double, body).status_code == 400
 
 
-def test_the_chat_agent_takes_no_tools_yet(double: AgentsServer) -> None:
+def test_mcp_url_and_the_user_token_go_together_or_not_at_all(double: AgentsServer) -> None:
+    """C2 1.1.0 (SPEC-W-011 D-13): la pareja se acepta y un fixture se sirve igual; uno sin el otro es un error de quien llama."""
     with_tools = say("[fixture:answer_with_citation]", tools=True).model_dump_json().encode()
-    assert post_chat(double, with_tools, **{"X-User-Token": "token-mcp-sintetico"}).status_code == 400
-    assert post_chat(double, with_tools).status_code == 400  # `mcp_url` sin herramientas que lo atiendan
+    both = post_chat(double, with_tools, **{"X-User-Token": "token-mcp-sintetico"})
+    assert both.status_code == 200 and "event: done" in both.text
+    assert post_chat(double, with_tools).status_code == 400  # `mcp_url` sin token
     assert post_chat(double, **{"X-User-Token": "token-mcp-sintetico"}).status_code == 400  # token sin `mcp_url`
+    assert post_chat(double).status_code == 200  # ninguno de los dos: como hasta ahora
 
 
 def test_the_chat_writes_nothing_about_the_message(double: AgentsServer, capfd: pytest.CaptureFixture[str]) -> None:

@@ -31,8 +31,19 @@ mensaje del usuario**, los mismos que el simulado (`cuadre.agents.fake.CHAT_MARK
 Fixtures solo de E2E (no son del contrato; sus frames sí lo cumplen): `hostile` (HTML, Markdown y una palabra de 300 caracteres en el texto, y una
 cita con `http:` en vez de `https:`), `plain` (una respuesta que termina en `stop` sin ninguna cita ni herramienta: la nota de «sin fuente», NFR-08;
 ningún ejemplo del contrato es así) y `http_unavailable` (503 ANTES del primer frame; el cliente solo reintenta 429 y 502). Sin marcador o con un
-nombre desconocido, 400 `invalid_request`. Exige `mcp_url` nulo y ningún `X-User-Token` hasta que SPEC-W-011 dé herramientas al chat. No escribe
-nada del mensaje.
+nombre desconocido, 400 `invalid_request`. Como dice C2 1.1.0, `mcp_url` y `X-User-Token` van en pareja (uno sin el otro, 400). No escribe
+nada del mensaje ni del token.
+
+Herramientas (SPEC-W-011 D-13): con `mcp_url` y el token, un marcador en el último mensaje hace que **el agente llame de verdad a `/mcp`**:
+
+    [tool:<nombre>;clave=valor;...]   `initialize`, `tools/list` y `tools/call` con `Authorization: Bearer <X-User-Token>`; emite
+                                      `tool_call started`, `finished` y una respuesta con el texto del resultado. Valores de dígitos, enteros;
+                                      el resto, texto. Con `[pace=<ms>]` también se pausa antes de cada frame.
+    ...;fallo=token                   manda el token alterado (el servidor responde 401)
+    ...;fallo=origen                  manda una cabecera `Origin` (el servidor responde 403)
+
+Un 401, un 403, un error de herramienta o un `/mcp` que no responde acaban en `tool_call failed` y `error tool_error`, como
+`error_tool.sse`. Solo llama a `http(s)://127.0.0.1` o `localhost`, con un tiempo de espera de 10 s y respuestas de 256 KB como mucho.
 
 Base de conocimiento (SPEC-W-015 hito 7): `PUT /v1/knowledge` habla C4 (1.2.0) como el agente real y **se porta como el simulado**
 (`FakeAgentsClient`): aplica la instantánea entera (reemplazo total), repetir la misma revisión no cambia nada y una revisión
@@ -229,6 +240,128 @@ def chat_reply(name: str) -> list[bytes] | tuple[int, bytes] | None:
     return [event + b"\n\n" for event in example.read_bytes().split(b"\n\n") if event]
 
 
+# --- Herramientas: el agente llama a `/mcp` (SPEC-W-011 D-13) ----------------------------------------------------------------
+
+TOOL_MARKER = re.compile(r"\[tool:([a-z_]{1,40})((?:;[a-z_]{1,20}=[^;\]\s]{1,40}){0,8})\]")
+TOOL_FAILURES = ("token", "origen")
+MCP_PROTOCOL_VERSION = "2025-06-18"
+MCP_TIMEOUT_S = 10.0
+MAX_MCP_RESPONSE_BYTES = 262_144
+MAX_TOOL_TEXT_CHARS = 2_000
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+TOOL_FAILED_MESSAGE = "No se pudieron consultar tus datos ahora mismo."
+
+
+@dataclass(frozen=True)
+class ToolMarker:
+    name: str
+    arguments: dict[str, int | str]
+    failure: str | None  # `token`, `origen` o ninguno
+
+
+class InvalidToolMarker(ValueError):
+    pass
+
+
+def parse_tool_marker(text: str) -> ToolMarker | None:
+    """El primer marcador `[tool:…]` del texto, o `None`. Un `fallo=` desconocido o una clave repetida son un marcador mal escrito."""
+    found = TOOL_MARKER.search(text)
+    if found is None:
+        return None
+    arguments: dict[str, int | str] = {}
+    failure: str | None = None
+    for pair in found.group(2).split(";")[1:]:
+        key, value = pair.split("=", 1)
+        if key in arguments or (key == "fallo" and failure is not None):
+            raise InvalidToolMarker(key)
+        if key == "fallo":
+            if value not in TOOL_FAILURES:
+                raise InvalidToolMarker(key)
+            failure = value
+        else:
+            arguments[key] = int(value) if value.isdigit() else value
+    return ToolMarker(found.group(1), arguments, failure)
+
+
+class ToolFailed(Exception):
+    """`/mcp` no respondió lo esperado: un estado HTTP distinto de 200, un error JSON-RPC o de herramienta, o nada."""
+
+
+def _tampered(token: str) -> str:
+    """El mismo token con la firma cambiada: el servidor debe responder 401."""
+    return token[:-4] + ("AAAA" if not token.endswith("AAAA") else "BBBB")
+
+
+def call_mcp_tool(mcp_url: str, user_token: str, marker: ToolMarker) -> str:
+    """Lo que haría el agente real: `initialize`, `tools/list` y `tools/call`, y el texto del resultado. Lanza `ToolFailed` si algo falla."""
+    parts = httpx.URL(mcp_url)
+    if parts.scheme not in ("http", "https") or parts.host not in LOCAL_HOSTS:
+        raise ToolFailed("url")
+    headers = {
+        "Authorization": f"Bearer {_tampered(user_token) if marker.failure == 'token' else user_token}",
+        "Accept": "application/json, text/event-stream",
+    }
+    if marker.failure == "origen":
+        headers["Origin"] = "http://127.0.0.1:3100"
+    with httpx.Client(timeout=MCP_TIMEOUT_S, follow_redirects=False, trust_env=False) as client:
+
+        def rpc(number: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+            body = {"jsonrpc": "2.0", "id": number, "method": method, "params": params}
+            try:
+                response = client.post(mcp_url, json=body, headers=headers)
+            except httpx.HTTPError:
+                raise ToolFailed("network") from None
+            if response.status_code != 200 or len(response.content) > MAX_MCP_RESPONSE_BYTES:
+                raise ToolFailed(str(response.status_code))
+            payload = response.json()
+            if "error" in payload or payload.get("id") != number:
+                raise ToolFailed("rpc")
+            result: dict[str, Any] = payload["result"]
+            return result
+
+        init = rpc(1, "initialize", {
+            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": {"name": "cuadre-e2e-agent", "version": "1"},
+        })  # fmt: skip
+        headers["MCP-Protocol-Version"] = str(init.get("protocolVersion", MCP_PROTOCOL_VERSION))
+        try:
+            client.post(mcp_url, json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers=headers)
+        except httpx.HTTPError:
+            raise ToolFailed("network") from None
+        names = [tool.get("name") for tool in rpc(2, "tools/list", {}).get("tools", [])]
+        if marker.name not in names:
+            raise ToolFailed("unknown_tool")
+        result = rpc(3, "tools/call", {"name": marker.name, "arguments": marker.arguments})
+    if result.get("isError") is not False:
+        raise ToolFailed("tool_error")
+    text = str(result["content"][0]["text"])
+    return text[:MAX_TOOL_TEXT_CHARS]
+
+
+def _frame(event: str, data: dict[str, Any]) -> bytes:
+    return encode_frame(ChatStreamFrame.model_validate({"event": event, "data": data}))
+
+
+def tool_answer(name: str, text: str) -> list[bytes]:
+    """Lo que dice el agente con el resultado de la herramienta: el texto tal cual, en trozos, sin inventar nada."""
+    reply = f"Según tus datos ({name}): {text}"
+    chunks = [reply[i : i + 400] for i in range(0, len(reply), 400)]
+    return [
+        _frame("tool_call", {"name": name, "status": "finished"}),
+        *(_frame("token", {"delta": chunk}) for chunk in chunks),
+        _frame("usage", {"input_tokens": 100, "output_tokens": len(chunks)}),
+        _frame("done", {"finish_reason": "stop", "trace_id": "trc_e2e_tool"}),
+    ]
+
+
+def tool_failure(name: str) -> list[bytes]:
+    return [
+        _frame("tool_call", {"name": name, "status": "failed"}),
+        _frame("error", {"code": "tool_error", "message": TOOL_FAILED_MESSAGE}),
+    ]
+
+
 class AgentsServer(ThreadingHTTPServer):
     daemon_threads = True
     # `SO_REUSEADDR` en Windows deja que dos procesos escuchen en el mismo puerto sin ningún error: con otro servidor en el 8765, las
@@ -365,6 +498,19 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(*rejected)
             return
         request = ChatRequest.model_validate_json(body)  # ya validada en `_chat_rejected`
+        try:
+            tool = parse_tool_marker(request.messages[-1].content)
+        except InvalidToolMarker:
+            self._send(400, error_body("invalid_request", "El marcador [tool:…] está mal escrito."))
+            return
+        if tool is not None:
+            token = self.headers.get("X-User-Token")
+            if request.mcp_url is None or not token:
+                self._send(400, error_body("invalid_request", "Sin mcp_url no hay herramientas que llamar."))
+                return
+            pace = PACE_MARKER.search(request.messages[-1].content)
+            self._stream_tool(str(request.mcp_url), token, tool, min(int(pace.group(1)), MAX_PACE_MS) if pace else 0)
+            return
         marker = parse_chat_marker(request.messages[-1].content)
         if marker is None:
             self._send(400, error_body("invalid_request", "El mensaje no lleva ningún marcador [fixture:<nombre>]."))
@@ -379,18 +525,45 @@ class _Handler(BaseHTTPRequestHandler):
             self._stream(reply, marker.pace_ms)
 
     def _chat_rejected(self, body: bytes) -> tuple[int, bytes] | None:
-        # C2 1.1.0: sin herramientas no hay `mcp_url` ni `X-User-Token` (y con ellas, los dos).
-        if self.headers.get("X-User-Token"):
-            return 400, error_body("invalid_request", "Este agente de E2E no admite X-User-Token.")
+        # C2 1.1.0: sin herramientas no hay `mcp_url` ni `X-User-Token`, y con ellas, los dos.
         try:
             if len(body) > MAX_CHAT_REQUEST_BYTES:
                 raise ValueError
             request = ChatRequest.model_validate_json(body)
         except (ValidationError, ValueError):
             return 400, error_body("invalid_request", "La petición no cumple el contrato de chat.")
-        if request.mcp_url is not None or request.messages[-1].role != "user":
+        if (request.mcp_url is None) == bool(self.headers.get("X-User-Token")):
+            return 400, error_body("invalid_request", "mcp_url y X-User-Token van juntos o no van.")
+        if request.messages[-1].role != "user":
             return 400, error_body("invalid_request", "La petición no cumple el contrato de chat.")
         return None
+
+    def _stream_tool(self, mcp_url: str, user_token: str, tool: ToolMarker, pace_ms: int) -> None:
+        """`tool_call started` enseguida (el primer frame), la llamada a `/mcp` y el resto: la respuesta o el fallo."""
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            started = [_frame("tool_call", {"name": tool.name, "status": "started"})]
+            self._write(started, pace_ms)
+            try:
+                rest = tool_answer(tool.name, call_mcp_tool(mcp_url, user_token, tool))
+            except ToolFailed:
+                rest = tool_failure(tool.name)
+            self._write(rest, pace_ms)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # quien preguntaba ya se fue
+        self.close_connection = True
+
+    def _write(self, events: list[bytes], pace_ms: int) -> None:
+        for event in events:
+            if pace_ms:
+                time.sleep(pace_ms / 1000)
+            self.wfile.write(event)
+            self.wfile.flush()
+            self.server.count_chat_event()
 
     def _stream(self, events: list[bytes], pace_ms: int) -> None:
         """Un evento por escritura y vaciado, con la pausa antes de cada uno. Si quien lee se fue, se corta (no sigue durmiendo)."""

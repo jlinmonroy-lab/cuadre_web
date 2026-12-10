@@ -4,9 +4,11 @@
 //
 // AC-01 a AC-07, AC-14, AC-20 y AC-22. AC-12 (roles) está en `roles.spec.ts` y el aspecto a 390 y 1.440 px en `responsive.spec.ts`.
 //
-// Presupuesto de envíos: la cuenta es la del worker y el tope es de 20 por hora y persona. Esta suite gasta 17 por cuenta en el peor caso
+// SPEC-W-011 AC-24: la cadena completa con el servidor MCP (el agente de E2E llama de verdad a `/mcp` con `[tool:…]`).
+//
+// Presupuesto de envíos: la cuenta es la del worker y el tope es de 20 por hora y persona. Esta suite gasta 19 por cuenta en el peor caso
 // (si un solo worker las corre todas); no añadas pruebas que envíen sin sumar aquí. `T1` 2, `T2` 1, `T3` 2, `T4` 1, `T5` 2, `T6` 2, `T7` 1,
-// `T9` 1, `T10` 1, `T11a` 2, «sin fuente» 1 y «Consultando» 1.
+// `T9` 1, `T10` 1, `T11a` 2, «sin fuente» 1, «Consultando» 1 y «/mcp» 2.
 import type { Page } from "@playwright/test";
 
 import {
@@ -44,6 +46,7 @@ import {
 import { AGENTS_KEY, WEB_URL } from "./helpers/env";
 import { expect, test } from "./helpers/fixtures";
 import { shown } from "./helpers/gastos";
+import { madridToday } from "./helpers/invoices";
 import { expectEveryFieldLabelled, expectNoHorizontalScroll } from "./helpers/layout";
 
 const useful = (reply: ReturnType<typeof replies>) => reply.getByRole("button", { name: "Útil", exact: true });
@@ -171,6 +174,29 @@ test("asistente · mientras se consulta una herramienta se dice «Consultando tu
   await expect(reply).toContainText("Este año has facturado");
   await expect(consulting).toHaveCount(0);
   await expect(reply.getByText(NO_SOURCE_NOTE, { exact: true })).toHaveCount(0); // una herramienta terminada cuenta como fuente
+});
+
+test("asistente · con una factura emitida el agente consulta tus datos por /mcp y responde con la cifra del mes; un token rechazado acaba en el error de siempre", async ({ gastosPage: page, biller }) => {
+  const tag = newTag();
+  await biller.invoices.issue({ client_id: biller.clients.national.id, concept: `Consulta ${tag}`, base_cents: 12_345 });
+  const [year, month] = madridToday().split("-").map(Number) as [number, number];
+  const total = await biller.invoices.monthTotal(year, month); // la cuenta es la del worker: el total incluye lo que emitieron otras pruebas
+  await openAssistant(page);
+  await send(page, `Pregunta ${tag} [tool:resumen_mes;anio=${year};mes=${month}][pace=800]`);
+
+  const consulting = page.getByText("Consultando tus datos…", { exact: true });
+  await expect(consulting).toBeVisible(); // el agente empezó la herramienta y está llamando a /mcp
+  await finished(page);
+  const reply = replies(page).last();
+  await expect(reply).toContainText("Según tus datos (resumen_mes):");
+  await expect(reply).toContainText(`"total_cents":${total}`); // la cifra que devolvió /mcp para esta persona
+  await expect(consulting).toHaveCount(0);
+  await expect(reply.getByText(NO_SOURCE_NOTE, { exact: true })).toHaveCount(0);
+  await conversationId(page); // la conversación ya existe (`?c=`): el segundo envío va a ella
+
+  await send(page, `Otra ${tag} [tool:resumen_mes;anio=${year};mes=${month};fallo=token]`); // el agente manda un token alterado: 401
+  await finished(page);
+  await expect(alerts(replies(page).last(), "No se han podido consultar tus datos ahora mismo. Inténtalo de nuevo.")).toBeVisible();
 });
 
 test("asistente · «Detener» corta la respuesta: queda lo recibido como interrumpido y no se valora hasta recargar", async ({ gastosPage: page }) => {

@@ -243,24 +243,29 @@ E2E_WEB_PORT=3100 npm --prefix frontend exec -- playwright test e2e/chat.spec.ts
 
 **Comando único de la spec** (el de `tasks.json`): `pytest backend/tests/mcp`, además de los RLS, los del chat y de los agentes, la comprobación de contratos y el E2E del chat.
 
-### 8.3 Correspondencia criterio → prueba (prevista; se corrige en el último hito)
+### 8.3 Correspondencia criterio → prueba (comprobada en el hito 8)
+
+Rutas desde `backend/tests/` salvo que se diga otra cosa; todas existen.
 
 | Criterio | Prueba |
 |---|---|
-| AC-01, AC-05 | `backend/tests/mcp/test_protocol.py` (puro) y `test_mcp_http.py` |
-| AC-02, AC-03 | `backend/tests/mcp/test_token.py` (puro) y `test_mcp_auth.py` |
-| AC-04 | `backend/tests/mcp/test_mcp_auth.py` y `test_mcp_rls.py` |
-| AC-06, AC-07 | `backend/tests/mcp/test_mcp_rls.py` y `backend/tests/rls/test_agent_audit.py` |
-| AC-08, AC-09 | `backend/tests/mcp/test_tool_buscar_facturas.py` |
-| AC-10, AC-11 | `backend/tests/mcp/test_tool_resumenes.py` |
-| AC-12, AC-13 | `backend/tests/mcp/test_tool_borrador_trimestre.py` (los trimestres de B.1 de W-008 y W-009) |
-| AC-14 | `backend/tests/mcp/test_tool_gastos_por_categoria.py` |
-| AC-15, AC-16, AC-17 | `backend/tests/mcp/test_adapters.py` (puro), `test_mcp_output.py` y `test_mcp_privacy.py` |
-| AC-18, AC-19, AC-20 | `backend/tests/mcp/test_mcp_audit.py` y `backend/tests/rls/test_agent_audit.py` |
-| AC-21, AC-22 | `backend/tests/chat/test_chat_request.py`, `test_chat_rules.py` y `test_chat_mcp.py` |
-| AC-23 | `contracts/tools/export_schemas.py --check`, `validate_examples.py` y `backend/tests/agents/test_contract_examples.py` |
-| AC-24 | `frontend/e2e/chat.spec.ts` y `backend/tests/agents/test_e2e_server.py` |
-| AC-25 | `backend/tests/rules/test_mcp_boundary.py` y las guardas existentes |
+| AC-01, AC-05 | `mcp/test_protocol.py` (puro) y `mcp/test_mcp_http.py` |
+| AC-02, AC-03 | `mcp/test_token.py` (puro), `mcp/test_mcp_auth.py` y `mcp/test_mcp_config.py` (secretos, rotación y URL, D-04) |
+| AC-04 | `mcp/test_mcp_auth.py` y `mcp/test_mcp_rls.py` |
+| AC-06 | `mcp/test_mcp_rls.py` y `rls/test_read_only_transaction.py` |
+| AC-07 | `mcp/test_mcp_rls.py` y la prueba de aislamiento de cada `mcp/test_tool_*.py` |
+| AC-08, AC-09 | `mcp/test_tool_buscar_facturas.py` |
+| AC-10, AC-11 | `mcp/test_tool_resumenes.py` |
+| AC-12, AC-13 | `mcp/test_tool_borrador_trimestre.py` (los trimestres de B.1 de W-008 y W-009) |
+| AC-14 | `mcp/test_tool_gastos_por_categoria.py` |
+| AC-15 | `mcp/test_mcp_privacy.py` (enteros, `EUR`, `as_of` y validez de las cinco), `mcp/test_adapters.py` (puro) y las pruebas de `Europe/Madrid` de cada herramienta |
+| AC-16 | `mcp/test_mcp_privacy.py` |
+| AC-17 | Los casos de error de cada `mcp/test_tool_*.py`, `mcp/test_adapters.py` y `mcp/test_mcp_http.py` (`internal` sin traza) |
+| AC-18, AC-19, AC-20 | `mcp/test_mcp_audit.py` y `rls/test_agent_audit.py` |
+| AC-21, AC-22 | `chat/test_chat_mcp.py`, `chat/test_chat_rules.py` y `chat/test_chat_request.py` (sin configuración, como antes) |
+| AC-23 | `contracts/tools/export_schemas.py --check`, `validate_examples.py`, `agents/test_contract_examples.py` y la prueba de la forma de los ejemplos de `mcp/test_mcp_privacy.py` |
+| AC-24 | `frontend/e2e/chat.spec.ts`, `mcp/test_e2e_agent_mcp.py` y `agents/test_e2e_server.py` |
+| AC-25 | `rules/test_mcp_boundary.py` y las guardas existentes |
 
 ### 8.4 Definición de hecho
 La secuencia termina con código 0 en local y en CI; `pytest backend/tests/rls -m rls` pasa; `tasks.json` actualizado; ADR-0005, ADR-0012 y ADR-0013 enlazados; `CHANGELOG.md` anota los ejemplos del contrato; sin secretos ni datos reales.
@@ -268,13 +273,13 @@ La secuencia termina con código 0 en local y en CI; `pytest backend/tests/rls -
 ## Anexo A · Orden de implementación (un commit por hito)
 
 1. Spec y `tasks.json`. **Hecho** (2026-12-09).
-2. Migración de la auditoría (`app.log_agent_read`) y pruebas de SQL.
-3. Configuración, token (emisor y verificador puros) y `read_only` en `db/session.py`; guarda de frontera.
-4. Servidor `/mcp`: JSON-RPC, autenticación, relectura del rol, errores y auditoría, con una herramienta mínima que valida el circuito; P-03 con un cliente MCP real.
-5. `resumen_mes`, `resumen_anio` y `borrador_trimestre` con sus adaptadores y las variantes `*_on(conn)`.
-6. `buscar_facturas` y `gastos_por_categoria` con sus lecturas nuevas; ejemplos del contrato.
-7. Cableado del chat (`mcp_url` y token) y servidor de agentes de E2E con `[tool:...]`; `chat.spec.ts`.
-8. Mutaciones, matriz criterio→prueba y cierre.
+2. Migración de la auditoría (`app.log_agent_read`) y pruebas de SQL. **Hecho** (2026-12-09, B.1).
+3. Configuración, token (emisor y verificador puros) y `read_only` en `db/session.py`; guarda de frontera. **Hecho** (2026-12-09, B.2).
+4. Servidor `/mcp`: JSON-RPC, autenticación, relectura del rol, errores y auditoría, con una herramienta mínima que valida el circuito; P-03 con un cliente MCP real. **Hecho** (2026-12-09, B.3).
+5. `resumen_mes`, `resumen_anio` y `borrador_trimestre` con sus adaptadores y las variantes `*_on(conn)`. **Hecho** (2026-12-09, B.4).
+6. `buscar_facturas` y `gastos_por_categoria` con sus lecturas nuevas; ejemplos del contrato. **Hecho** (2026-12-09, B.5).
+7. Cableado del chat (`mcp_url` y token) y servidor de agentes de E2E con `[tool:...]`; `chat.spec.ts`. **Hecho** (2026-12-10, B.6).
+8. Mutaciones, matriz criterio→prueba y cierre. **Hecho** (2026-12-10, B.7; `hecha` cuando el CI del PR salga en verde).
 
 ## Anexo B · Decisiones que esta spec deja a la implementación
 
@@ -372,3 +377,27 @@ La secuencia termina con código 0 en local y en CI; `pytest backend/tests/rls -
   - `ruff check`, `ruff format --check`, `export_schemas --check`, `validate_examples` y `export_openapi --check`, todos con código 0.
   - `npm run lint` y `typecheck` sin errores.
   - `chat.spec.ts` en los seis proyectos con un worker: **106 correctas** y 5 omitidas, que son la prueba que solo corre en `chromium-1440`.
+
+### B.7 Hito 8 · Mutaciones finales, matriz y cierre · 2026-12-10
+
+- **Mutaciones finales** sobre el código final:
+  - Se repitieron los cuatro lotes de los hitos 4 a 7: servidor, autenticación, solo lectura y auditoría (25); resúmenes y borrador (30); búsqueda y categorías (35); chat y agente de E2E (15).
+  - Se añadió un lote transversal de 5: token de una hora, `TOKEN_TTL_SECONDS` ampliado, margen de reloj de 10 minutos, auditoría dentro de una transacción de solo lectura y chat abierto a gestor y administrador.
+  - **108 de 110 detectadas.** La de «error desconocido con su texto» se repitió a mano, porque el formato partía la línea; detectada.
+  - **2 equivalentes:**
+    - quitar el límite por `Content-Length`: el límite que corta el cuerpo a medida que llega sigue rechazando lo que pasa de 64 KB (ya visto en el hito 4);
+    - abrir `POST /api/chat` a gestor y administrador: la función de la base que guarda el mensaje también los rechaza, con el mismo 403 y sin emitir token. Es una segunda barrera, no un hueco.
+- **Matriz §8.3** comprobada contra las pruebas que existen:
+  - Sale `test_mcp_output.py`, que no llegó a escribirse: lo que iba a probar, la validez y los enteros de las cinco salidas, está en `test_mcp_privacy.py`.
+  - Entran `test_e2e_agent_mcp.py`, `test_mcp_config.py`, `rls/test_read_only_transaction.py` y la prueba de la forma de los ejemplos.
+- **Secuencia de §8.2** completa en local, con `npx supabase db reset` (decisión de la persona; la base local se volvió a sembrar con `seed.sql`), todos los pasos con código 0:
+  - Contratos: `export_schemas --check` (9 esquemas, contrato 1.2.0) y `validate_examples` (55 documentos).
+  - RLS: **2.038**. La primera pasada tuvo un fallo de la prueba intermitente de W-007 (`test_the_rectifying_checks_by_name`, ajena a esta spec), que pasó 3 de 3 veces sola, y la suite entera pasó en la segunda.
+  - Pruebas de MCP, chat y agentes: **1.264**. Backend sin RLS: **5.901**.
+  - `ruff check`, `ruff format --check`, `export_openapi --check` y `gen:api --check` (`/mcp` sigue fuera de OpenAPI).
+  - Frontend: `lint`, `typecheck` y `test:unit` (511), `build` y `check:bundle`.
+  - `chat.spec.ts` en los seis proyectos con un worker: **106 correctas** y 5 omitidas (la prueba que solo corre en `chromium-1440`).
+- **Lo que no se ha hecho:**
+  - El CI de GitHub sobre esta rama: solo corre en PR y el PR lo abre la persona. La spec pasa a `hecha` en un commit aparte cuando ese CI salga en verde.
+  - `cuadre-agents` sigue sin llamar a `/mcp`, una dependencia externa abierta (Anexo B): hasta entonces la cadena solo la ejerce el agente de E2E.
+  - La prueba intermitente de W-007 no se corrige aquí, porque está fuera del alcance de esta spec.

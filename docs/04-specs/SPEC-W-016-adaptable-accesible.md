@@ -2,7 +2,7 @@
 tipo: spec
 id: SPEC-W-016
 titulo: Adaptable y accesible: 390/1.440 px, Lighthouse ≥ 90 y tres navegadores
-estado: en-progreso
+estado: hecha
 prioridad: must
 riesgo: bajo
 historias: [US-011]
@@ -62,10 +62,10 @@ fecha: 2026-12-10
 | D-08 | **Un trabajo de CI nuevo** *(decidida)*: «Accesibilidad y Lighthouse», con la pila local, aparte del E2E. Corre `flujos-clave.spec.ts`, `lighthouse.spec.ts` y el barrido de anchos; `responsive.spec.ts` con axe sigue en el E2E. **Se propone que sea obligatorio para hacer merge**, junto a «RLS (NFR-06)». La protección de `main` la cambia la persona en GitHub | Meterlo en el trabajo E2E: pasa del límite de 40 min. Que no sea obligatorio: el 90 se podría perder sin que nadie lo vea |
 | D-09 | **Lector de pantalla manual** *(decidida)*: una lista de comprobación en el Anexo C (NVDA con Firefox y VoiceOver con Safari sobre los tres flujos) que la persona o el equipo pasa a mano una vez. Se anota el resultado, pero no es una puerta automática | Automatizarlo: no hay herramienta fiable en el CI |
 
-**Preguntas abiertas** (no bloquean el hito 2):
+**Preguntas** (resueltas al cerrar):
 
-- **P-01:** si alguna corrección de accesibilidad pide un cambio visible de diseño (por ejemplo, subrayar los enlaces del texto), ¿se hace aquí o va a otra spec? *Propuesta:* aquí, si es lo mínimo para cumplir un criterio, y se anota en el Anexo B.
-- **P-02:** ¿WCAG 2.1 o 2.2? *Propuesta:* 2.1 AA, que es lo que mide axe por defecto y lo que exige la norma europea EN 301 549 vigente. 2.2 añade sobre todo el tamaño de los objetivos táctiles, que se puede añadir después con `wcag22aa`.
+- **P-01:** si alguna corrección de accesibilidad pide un cambio visible de diseño (por ejemplo, subrayar los enlaces del texto), ¿se hace aquí o va a otra spec? *Propuesta:* aquí, si es lo mínimo para cumplir un criterio, y se anota en el Anexo B. *Resuelta:* así se hizo; la única corrección visible fue el contorno de foco de «Hacer una foto» y «Subir archivo» (B.3), sin otro cambio de diseño.
+- **P-02:** ¿WCAG 2.1 o 2.2? *Propuesta:* 2.1 AA, que es lo que mide axe por defecto y lo que exige la norma europea EN 301 549 vigente. 2.2 añade sobre todo el tamaño de los objetivos táctiles, que se puede añadir después con `wcag22aa`. *Resuelta:* WCAG 2.1 AA (`AXE_TAGS` en `helpers/a11y.ts`); 2.2 queda como trabajo futuro, en otra spec.
 
 ## 2. Objetivo
 
@@ -187,19 +187,19 @@ E2E_WEB_PORT=3100 npm --prefix frontend run test:e2e -- --workers=1             
 
 **Comando único de la spec** (el de `tasks.json`): `npm --prefix frontend run test:a11y` y `npm --prefix frontend run test:lighthouse`, además de `responsive.spec.ts`.
 
-### 8.3 Correspondencia criterio → prueba (prevista; se corrige en el último hito)
+### 8.3 Correspondencia criterio → prueba (comprobada al cerrar, hito 7)
 
 | Criterio | Prueba |
 |---|---|
-| AC-01, AC-02, AC-03 | `frontend/e2e/flujos-clave.spec.ts` |
-| AC-04 | `frontend/e2e/flujos-clave.spec.ts` (teclado) |
-| AC-05, AC-06, AC-07 | `frontend/e2e/responsive.spec.ts` y `helpers/a11y.ts` |
+| AC-01, AC-02, AC-03 | `frontend/e2e/flujos-clave.spec.ts` (los seis proyectos; `checkStep` con axe, etiquetas y scroll en cada paso) |
+| AC-04 | `frontend/e2e/flujos-clave.spec.ts` (las tres pruebas «teclado ·», en `chromium-1440`) |
+| AC-05, AC-06, AC-07 | `frontend/e2e/responsive.spec.ts`, `helpers/a11y.ts`, `helpers/pages.ts` y `helpers/layout.ts` |
 | AC-08 | `frontend/e2e/anchos.spec.ts` |
 | AC-09 | `frontend/e2e/lighthouse.spec.ts` y `helpers/lighthouse.ts` |
-| AC-10 | `helpers/a11y.ts` (regla `color-contrast`) y el Anexo B |
+| AC-10 | `helpers/a11y.ts` (regla `color-contrast`), la auditoría de contraste de `lighthouse.spec.ts` y el Anexo B |
 | AC-11 | `frontend/e2e/flujos-clave.spec.ts` (movimiento reducido) |
-| AC-12 | `.github/workflows/ci.yml` (trabajo «Accesibilidad y Lighthouse») |
-| AC-13 | `export_openapi --check`, `gen:api --check`, `check:bundle` y las suites existentes |
+| AC-12 | `.github/workflows/ci.yml` (trabajo «Accesibilidad y Lighthouse») y `backend/tests/rules/test_ci_workflow.py`, que lo exige |
+| AC-13 | `export_openapi --check`, `gen:api --check`, `check:bundle`, `pytest backend/tests -m "not rls"`, la puerta RLS y `test:e2e` |
 
 ### 8.4 Definición de hecho
 
@@ -212,8 +212,8 @@ La secuencia termina con código 0 en local y en el CI; el trabajo nuevo está e
 3. Páginas que faltaban, etiquetas con sesión y barrido de anchos (AC-06 a AC-08). **Hecho** (2026-12-10, B.2).
 4. `flujos-clave.spec.ts`: los tres flujos a dos anchos, con teclado y con movimiento reducido (AC-01 a AC-04, AC-11). **Hecho** (2026-12-10, B.3).
 5. `lighthouse.spec.ts` y el trabajo de CI nuevo (AC-09, AC-12). **Hecho** (2026-12-10, B.4; el CI se verá en el PR).
-6. Correcciones hasta los umbrales de Lighthouse y de axe en todos los motores.
-7. Mutaciones (quitar una etiqueta, el contorno de foco, un `aria-*`, bajar un contraste, forzar un desbordamiento a 390 px), matriz criterio→prueba y cierre con el CI en verde.
+6. Correcciones hasta los umbrales de Lighthouse y de axe en todos los motores. **Hecho** (2026-12-10, B.5).
+7. Mutaciones (quitar una etiqueta, el contorno de foco, un `aria-*`, bajar un contraste, forzar un desbordamiento a 390 px), matriz criterio→prueba y cierre con el CI en verde. **Hecho** (2026-12-10, B.6).
 
 ## Anexo B · Decisiones que esta spec deja a la implementación
 
@@ -231,6 +231,8 @@ Una vez, al cerrar la spec, con NVDA y Firefox en Windows y con VoiceOver y Safa
 3. **Ver trimestre**: las casillas se leen con su número, su nombre y su importe; el aviso de borrador orientativo se anuncia.
 
 Se anota aquí quién la pasó, cuándo, con qué combinación y qué encontró; lo que falle se corrige o se abre como trabajo aparte.
+
+**Estado al cerrar (2026-12-10):** pendiente; la pasa la persona o el equipo (D-09: no es una puerta automática).
 
 ### B.1 Hito 2 · axe-core en todas las pantallas de `responsive.spec.ts` · 2026-12-10
 
@@ -371,3 +373,35 @@ Se anota aquí quién la pasó, cuándo, con qué combinación y qué encontró;
   - **Umbral imposible** (accesibilidad 101): falla con «accesibilidad 100».
   - **Sin las cookies de la sesión:** falla porque Lighthouse midió `/login?next=/inicio` en lugar de `/inicio`.
 - **Hito 6:** no hay ninguna corrección de Lighthouse pendiente, porque todo está en 100. Queda solo lo que salga del primer CI en Linux de los tres motores.
+
+### B.5 Hito 6 · Lo que reveló el CI en Linux · 2026-12-10
+
+- **Primera ejecución** del PR #5 (run 48568189990, sobre `d66f8d2`): cinco trabajos en verde, entre ellos «Accesibilidad y Lighthouse» (7 min) y «E2E: Playwright» (39 min), y «Backend: API y reglas» en rojo.
+- **La causa no estaba en la interfaz.** La guarda `backend/tests/rules/test_ci_workflow.py` (SPEC-W-001 §8.4) esperaba cinco trabajos y una sola subida condicionada. Se corrigió en `69c8919`:
+  - admite el trabajo `a11y` y sus dos subidas (Lighthouse siempre, Playwright si falla);
+  - exige que todo paso condicionado sea una subida de artefactos;
+  - el README documenta el sexto trabajo.
+- **Segunda ejecución** (run 48611117999, sobre `69c8919`): **los seis trabajos en verde**.
+  - «Accesibilidad y Lighthouse» tardó 7 min, «E2E: Playwright» 35 min, «Backend: API y reglas» 7 min y «RLS (NFR-06)» 3 min.
+  - axe y Lighthouse pasaron en Ubuntu sin ningún cambio en la interfaz: **no hubo correcciones de accesibilidad en este hito**.
+- **Fallo mío del hito 5:** no ejecuté la suite de backend después de tocar `ci.yml`. La guarda hizo su trabajo.
+
+### B.6 Hito 7 · Mutaciones finales y cierre · 2026-12-10
+
+- **Mutaciones sobre el código final**, recompilando la web en cada una, en los motores que no se habían probado. **4 de 4 detectadas:**
+  - **Contraste** (`--color-ink-soft` aclarado a `#b4bcc2`) → `responsive.spec.ts` en `/inicio` en **webkit-390**, con `color-contrast` de axe.
+  - **Campo sin etiqueta** («Serie» del formulario de factura con otro `id`) → `flujos-clave.spec.ts` AC-01 en **firefox-390**, con «campos sin etiqueta asociada».
+  - **Foco invisible** (el `:focus-visible` global sin contorno) → «teclado · ver trimestre» en chromium-1440.
+  - **Lighthouse por la interfaz**, con tres defectos juntos en `/login` (sin `lang`, contraste aclarado y zoom bloqueado con `userScalable: false`) → accesibilidad **85** en móvil y escritorio, por debajo del umbral.
+- **Supervivientes informativas** (Lighthouse, por diseño):
+  - sin `lang`, `/login` saca **96**;
+  - sin `lang` y con el contraste aclarado, **91**.
+
+  El 90 del charter tolera defectos reales. Por eso la puerta estricta es axe (D-03), que detecta los dos (hitos 2 y 4, y la mutación de WebKit de arriba), y Lighthouse es la medida del charter, no la red fina.
+- **Descartada por inválida:** quitar las etiquetas de `/login` rompía el inicio de sesión de las fixtures, que rellenan por etiqueta, así que fallaba por otro motivo.
+- **Total de la spec:** 20 mutaciones detectadas (4 + 4 + 6 + 2 + 4), 3 equivalentes anotadas y 2 supervivientes de Lighthouse explicadas.
+- **Matriz §8.3:** comprobada prueba a prueba.
+- **Secuencia §8.2:** en verde en el CI (run 48611117999), que ejecuta cada comando, y en local en los hitos 2 a 5.
+- **Pendientes de la persona, no bloqueantes:**
+  - marcar «Accesibilidad y Lighthouse» como comprobación obligatoria en la protección de `main` (D-08);
+  - la comprobación manual con lector de pantalla del Anexo C (D-09).

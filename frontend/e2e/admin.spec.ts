@@ -102,7 +102,7 @@ test.describe("cuentas", () => {
     const dialogs = watchDialogs(page);
     await page.goto(accountsOf(member.email));
 
-    const roleButton = page.getByRole("button", { name: `Cambiar el rol de ${member.email}` });
+    const roleButton = page.getByRole("button", { name: `Cambiar rol de ${member.email}` });
     await roleButton.click();
     const select = page.getByRole("combobox", { name: "Nuevo rol" });
     await expect(select, "el foco empieza en el selector").toBeFocused();
@@ -146,11 +146,11 @@ test.describe("cuentas", () => {
     await expect(member.page).toHaveURL("/403");
 
     // Promover a gestor: el aviso, y su siguiente petición ya es de gestora.
-    await page.getByRole("button", { name: `Cambiar el rol de ${member.email}` }).click();
+    await page.getByRole("button", { name: `Cambiar rol de ${member.email}` }).click();
     await page.getByRole("combobox", { name: "Nuevo rol" }).selectOption("gestor");
     await page.getByRole("button", { name: "Confirmar cambio" }).click();
     await expect(page.getByText("Rol cambiado a gestor.")).toBeVisible();
-    await expect(page.getByRole("button", { name: `Cambiar el rol de ${member.email}` }), "tras el éxito el foco vuelve al botón").toBeFocused();
+    await expect(page.getByRole("button", { name: `Cambiar rol de ${member.email}` }), "tras el éxito el foco vuelve al botón").toBeFocused();
     await member.page.goto("/cartera");
     await expect(member.page).toHaveURL("/cartera");
 

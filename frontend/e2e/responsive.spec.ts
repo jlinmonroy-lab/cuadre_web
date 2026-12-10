@@ -1,4 +1,6 @@
 // AC-14 · Interfaz adaptable y accesible, en los seis proyectos (Chromium, Firefox y WebKit; 390 y 1.440 px).
+// SPEC-W-016 AC-05: además, axe-core (WCAG 2.1 A y AA) en cada página, sin infracciones (helpers/a11y.ts).
+import { expectNoAxeViolations } from "./helpers/a11y";
 import { PEOPLE, type RoleKey } from "./helpers/env";
 import { expect, test } from "./helpers/fixtures";
 import { expectEveryFieldLabelled, expectNoHorizontalScroll } from "./helpers/layout";
@@ -33,6 +35,7 @@ for (const path of ANONYMOUS_PAGES) {
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expectNoHorizontalScroll(page);
     await expectEveryFieldLabelled(page);
+    await expectNoAxeViolations(page);
   });
 }
 
@@ -62,6 +65,7 @@ for (const [role, path] of SIGNED_IN_PAGES) {
 
     // «Cerrar sesión» siempre a la vista (en el prototipo se ocultaba en móvil; la spec exige poder cerrar sesión).
     await expect(page.getByRole("button", { name: "Cerrar sesión" })).toBeInViewport();
+    await expectNoAxeViolations(page);
   });
 }
 

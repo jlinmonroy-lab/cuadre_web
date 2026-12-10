@@ -712,8 +712,8 @@
     {
       "id": "SPEC-W-016",
       "title": "Adaptable y accesible: 390/1.440 px, Lighthouse ≥ 90 y tres navegadores",
-      "file": null,
-      "status": "propuesta",
+      "file": "docs/04-specs/SPEC-W-016-adaptable-accesible.md",
+      "status": "en-progreso",
       "priority": "must",
       "risk": "bajo",
       "stories": [
@@ -725,6 +725,7 @@
       ],
       "constraints": [],
       "adr": [
+        "0002",
         "0010"
       ],
       "depends_on": [
@@ -745,10 +746,13 @@
       "external": [],
       "prd_legacy_ids": [],
       "verification": [
-        "npm --prefix frontend exec -- playwright test",
-        "npm --prefix frontend exec -- lhci autorun"
+        "npm --prefix frontend exec -- playwright test e2e/responsive.spec.ts",
+        "npm --prefix frontend run test:a11y",
+        "npm --prefix frontend run test:lighthouse",
+        "secuencia completa: SPEC-W-016 §8.2"
       ],
-      "notes": "Auditoría transversal de los flujos clave (emitir factura, subir gasto, ver trimestre). Cada spec anterior ya cumple 390/1.440 px en sus propias pantallas."
+      "notes": "Spec escrita y decisiones D-01 a D-09 confirmadas (2026-12-10); Hito 2 hecho: axe-core (WCAG 2.1 AA) en las 21 páginas de responsive.spec.ts en los seis proyectos, una infracción corregida (label-content-name-mismatch en /admin/cuentas), 4 de 4 mutaciones detectadas; faltan los hitos 3 a 7. Auditoría transversal: los tres flujos clave a 390 y 1.440 px en los tres motores y con teclado, axe-core (WCAG 2.1 AA) en todas las pantallas y Lighthouse (accesibilidad y buenas prácticas ≥ 90) desde Playwright en un trabajo de CI nuevo. Sustituye la verificación con lhci autorun (D-02).",
+      "acceptance_criteria": 13
     },
     {
       "id": "SPEC-W-017",

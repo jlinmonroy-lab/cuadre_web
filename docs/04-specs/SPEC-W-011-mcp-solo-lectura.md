@@ -2,7 +2,7 @@
 tipo: spec
 id: SPEC-W-011
 titulo: Servidor MCP de solo lectura y token acotado
-estado: en-progreso
+estado: hecha
 prioridad: must
 riesgo: medio
 historias: [US-002]
@@ -279,7 +279,7 @@ La secuencia termina con código 0 en local y en CI; `pytest backend/tests/rls -
 5. `resumen_mes`, `resumen_anio` y `borrador_trimestre` con sus adaptadores y las variantes `*_on(conn)`. **Hecho** (2026-12-09, B.4).
 6. `buscar_facturas` y `gastos_por_categoria` con sus lecturas nuevas; ejemplos del contrato. **Hecho** (2026-12-09, B.5).
 7. Cableado del chat (`mcp_url` y token) y servidor de agentes de E2E con `[tool:...]`; `chat.spec.ts`. **Hecho** (2026-12-10, B.6).
-8. Mutaciones, matriz criterio→prueba y cierre. **Hecho** (2026-12-10, B.7; `hecha` cuando el CI del PR salga en verde).
+8. Mutaciones, matriz criterio→prueba y cierre. **Hecho** (2026-12-10, B.7). CI de GitHub en verde (run 48523538823 sobre 0ec09d7, cinco trabajos, PR #4): la spec queda `hecha`.
 
 ## Anexo B · Decisiones que esta spec deja a la implementación
 
@@ -398,6 +398,6 @@ La secuencia termina con código 0 en local y en CI; `pytest backend/tests/rls -
   - Frontend: `lint`, `typecheck` y `test:unit` (511), `build` y `check:bundle`.
   - `chat.spec.ts` en los seis proyectos con un worker: **106 correctas** y 5 omitidas (la prueba que solo corre en `chromium-1440`).
 - **Lo que no se ha hecho:**
-  - El CI de GitHub sobre esta rama: solo corre en PR y el PR lo abre la persona. La spec pasa a `hecha` en un commit aparte cuando ese CI salga en verde.
+  - (Resuelto el 2026-12-10.) El CI de GitHub se ejecutó en el PR #4 (run 48523538823 sobre 0ec09d7) y salió en verde con los cinco trabajos, entre ellos RLS (NFR-06) y el E2E de Playwright: la spec pasa a `hecha`.
   - `cuadre-agents` sigue sin llamar a `/mcp`, una dependencia externa abierta (Anexo B): hasta entonces la cadena solo la ejerce el agente de E2E.
   - La prueba intermitente de W-007 no se corrige aquí, porque está fuera del alcance de esta spec.

@@ -5,7 +5,7 @@
 // Usan el `test` de Playwright y no el de `helpers/fixtures`, cuyo `page` hace fallar la prueba al ver precisamente estos errores.
 import { expect, test, type Page } from "@playwright/test";
 
-import { watchBrowserErrors } from "./helpers/fixtures";
+import { watchBrowserErrors, withoutFailedResponses } from "./helpers/fixtures";
 
 /** El mensaje tal como lo mostró el CI (Playwright separa «Fetch API cannot load http» de lo demás y se come una barra). */
 const CANCELLED = "/localhost:3000/admin?_rsc=qPZzjMbbkwVJZ1Df due to access control checks.";
@@ -70,4 +70,6 @@ test("un recurso que da 404 sigue contando y el mensaje nombra su ruta y su esta
   // `(en …)` es la ruta del recurso que falló (no la página); la lista dice además su estado y si llevaba query o era una precarga RSC.
   expect(problems[0]).toMatch(/^console\.error: Failed to load resource: .*404.*\(en \/no-existe-e2e\.png; respuestas con error: 404 \/no-existe-e2e\.png\?…\)$/);
   expect(problems[0]).not.toContain("secreto-sintetico");
+  // Los errores esperados se comparan sin la lista: el patrón de siempre sigue casando (W-016 B.7).
+  expect(withoutFailedResponses(problems[0] ?? "")).toMatch(/ \(en \/no-existe-e2e\.png\)$/);
 });

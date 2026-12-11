@@ -52,8 +52,18 @@ const FAILED_TO_LOAD = "Failed to load resource";
  */
 function withFailedResponses(problem: string, failed: string[]): string {
   if (!problem.includes(FAILED_TO_LOAD) || failed.length === 0) return problem;
-  const list = `respuestas con error: ${[...new Set(failed)].join(", ")}`;
+  const list = `${FAILED_RESPONSES}${[...new Set(failed)].join(", ")}`;
   return problem.endsWith(")") && problem.includes(" (en ") ? `${problem.slice(0, -1)}; ${list})` : `${problem} (${list})`;
+}
+
+const FAILED_RESPONSES = "respuestas con error: ";
+
+/**
+ * El texto de un error sin la lista que añade `withFailedResponses`. Los errores esperados (`expectedBrowserErrors`) se comparan con él:
+ * el diagnóstico no debe cambiar qué cuenta como error (el 503 a propósito de `chat.spec.ts` dejó de casar al añadirlo, W-016 B.7).
+ */
+export function withoutFailedResponses(problem: string): string {
+  return problem.replace(new RegExp(`; ${FAILED_RESPONSES}[^)]*\\)$`), ")").replace(new RegExp(` \\(${FAILED_RESPONSES}[^)]*\\)$`), "");
 }
 
 /**
@@ -134,7 +144,8 @@ type Fixtures = {
   /**
    * Errores de navegador que ESTA prueba provoca a propósito (p. ej. un 503 que el agente de E2E devuelve para probar «Reintentar»: Chromium lo
    * apunta como `console.error`). `gastosPage` los descarta al final; cualquier otro sigue haciendo fallar la prueba. Cada patrón se compara con
-   * el texto completo que registra `watchBrowserErrors` y debe ser lo bastante concreto para no esconder otra cosa.
+   * el texto completo que registra `watchBrowserErrors`, sin la lista de respuestas con error (`withoutFailedResponses`), y debe ser lo bastante
+   * concreto para no esconder otra cosa.
    */
   expectedBrowserErrors: RegExp[];
   /** Página con la sesión de `gastosUser` (misma cuenta durante todo el worker; mismo viewport y motor que el proyecto). */
@@ -205,7 +216,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     const errors = watchBrowserErrors(page);
     await use(page);
     await settle(page);
-    const found = errors().filter((problem) => !expectedBrowserErrors.some((expected) => expected.test(problem))); // lo que provoque el cierre no cuenta
+    const found = errors().filter((problem) => !expectedBrowserErrors.some((expected) => expected.test(withoutFailedResponses(problem)))); // lo que provoque el cierre no cuenta
     await closeQuietly(context);
     expect(found, "el navegador registró errores").toEqual([]);
   },

@@ -421,3 +421,14 @@ Se anota aquí quién la pasó, cuándo, con qué combinación y qué encontró;
 - **En local:** las dos pruebas pasan 3 de 3 en chromium-1440 y webkit-1440, y no se reproduce.
 - **Qué queda:** relanzar el trabajo. Cuando vuelva a salir con la ruta y la query, se arregla en un cambio aparte.
 
+### B.8 Cuarto CI del PR #5 · el diagnóstico rompió un error esperado · 2026-12-11
+
+- **Qué pasó** (run 48658196641, commit 19e3737): «E2E: Playwright» en rojo por la prueba de «Reintentar» de `chat.spec.ts`. Esta prueba provoca un 503 en `/asistente/enviar` a propósito y lo declara en `expectedBrowserErrors` con un patrón anclado en `(en /asistente/enviar)`. La lista de B.7 cambió el final del texto y el patrón dejó de casar.
+  - **Por qué no lo vi en local:** solo pasé `browser-errors.spec.ts` y `auth.spec.ts`, no la suite entera.
+- **Arreglo** (`e2e/helpers/fixtures.ts`): los errores esperados se comparan con el texto sin la lista (`withoutFailedResponses`). El diagnóstico ya no cambia qué cuenta como error, y el mensaje del fallo sigue llevando la lista.
+- **Comprobado:**
+  - La prueba de «Reintentar» pasa en chromium-1440 y webkit-1440.
+  - **Mutación:** sin el arreglo, la prueba falla con el mismo mensaje del CI.
+  - `browser-errors.spec.ts`: 25 pasan y 2 se omiten.
+- **Qué queda:** el 404 intermitente de B.7 no salió en esta ejecución; sigue pendiente de que vuelva a aparecer con la lista.
+

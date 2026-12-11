@@ -432,3 +432,19 @@ Se anota aquí quién la pasó, cuándo, con qué combinación y qué encontró;
   - `browser-errors.spec.ts`: 25 pasan y 2 se omiten.
 - **Qué queda:** el 404 intermitente de B.7 no salió en esta ejecución; sigue pendiente de que vuelva a aparecer con la lista.
 
+### B.9 Quinto CI del PR #5 · el E2E se canceló por tiempo · cierre con excepción · 2026-12-11
+
+- **Qué pasó** (run 48733114964, commit af6025f): cinco trabajos en verde, entre ellos «Accesibilidad y Lighthouse» y «RLS (NFR-06)». «E2E: Playwright» se canceló al llegar a su `timeout-minutes: 40` y no dio resultado.
+- **Por qué:** el trabajo E2E ya no tiene margen. Tardó 35 min en el run 48611117999, 39 en el 48636547732, 39 en el 48658196641 y más de 40 en este. No se ha leído el log, así que no se sabe si hubo reintentos o alguna prueba colgada.
+- **Decisión de la persona (2026-12-11):** cerrar la spec sin relanzar el CI. Es una **excepción** a la definición de hecho, que pide el CI en verde.
+- **Qué está verificado sobre af6025f:**
+  - En el CI: AC-01 a AC-04 y AC-08 a AC-11 (`test:a11y` y `test:lighthouse`).
+  - En local: el arreglo de B.8 y `browser-errors.spec.ts`.
+- **Qué no está verificado sobre af6025f:**
+  - `responsive.spec.ts` (AC-05 a AC-07) y la suite completa `test:e2e` (AC-13). Su último verde en el CI es el de 69c8919 (run 48611117999).
+  - Desde 69c8919 solo cambiaron `e2e/helpers/fixtures.ts` (diagnóstico y `withoutFailedResponses`), `browser-errors.spec.ts` y la documentación. Ninguno de esos cambios toca la interfaz.
+- **Deuda abierta:**
+  - El próximo CI de `main` o del siguiente PR tiene que pasar el E2E.
+  - Subir el `timeout-minutes` del trabajo E2E (D-08) en un cambio aparte.
+  - El 404 intermitente de B.7 sigue pendiente.
+

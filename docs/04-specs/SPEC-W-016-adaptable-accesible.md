@@ -445,6 +445,14 @@ Se anota aquí quién la pasó, cuándo, con qué combinación y qué encontró;
   - Desde 69c8919 solo cambiaron `e2e/helpers/fixtures.ts` (diagnóstico y `withoutFailedResponses`), `browser-errors.spec.ts` y la documentación. Ninguno de esos cambios toca la interfaz.
 - **Deuda abierta:**
   - El próximo CI de `main` o del siguiente PR tiene que pasar el E2E.
-  - Subir el `timeout-minutes` del trabajo E2E (D-08) en un cambio aparte.
+  - Subir el `timeout-minutes` del trabajo E2E (D-08): hecho, subido a 60 (B.10).
   - El 404 intermitente de B.7 sigue pendiente.
+
+### B.10 Límite del trabajo E2E a 60 minutos · 2026-12-11
+
+- **Cambio** (`.github/workflows/ci.yml`): el `timeout-minutes` del trabajo «E2E: Playwright» pasa de 40 a 60, a petición de la persona, para relanzar el CI sin la excepción de B.9.
+  - **Motivo:** el trabajo tardó 35, 39, 39 y más de 40 minutos en los cuatro últimos CI.
+  - **Tope:** 60 es el máximo que permite la guarda `test_every_job_has_a_timeout_and_every_run_step_declares_its_shell` de `backend/tests/rules/test_ci_workflow.py`. Si vuelve a acercarse, la salida es repartir pruebas entre trabajos, no subir más.
+  - «Accesibilidad y Lighthouse» se queda en 40, porque tarda unos 8 minutos.
+- **Resultado del CI:** pendiente. Se anota aquí cuando termine.
 

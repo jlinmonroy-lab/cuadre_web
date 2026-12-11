@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { Composer } from "@/components/assistant/composer";
@@ -26,13 +25,6 @@ import {
 
 type Failure = { code: string; message: string };
 
-/**
- * Tras la primera respuesta de una conversación nueva la dirección pasa a `?c=<id>` y la pantalla se vuelve a montar (cambia la `key` de la página): el
- * foco que se le dio al campo se pierde con la instancia vieja. Esta marca se lo pasa a la nueva. Es de módulo a propósito: no sobrevive a una carga
- * completa de la página, que es lo que se quiere.
- */
-let focusFieldOnMount = false;
-
 /** Lo que devuelve el Route Handler cuando falla ANTES del primer frame (`{code, message, conversation_id?}`); cualquier otra cosa es «no es de fiar». */
 async function problemOf(response: Response): Promise<{ failure: Failure; conversationId: string | null }> {
   try {
@@ -55,8 +47,22 @@ async function problemOf(response: Response): Promise<{ failure: Failure; conver
  * interrumpido, y el servidor guarda lo mismo. La respuesta no se anuncia token a token (sería ruido para un lector de pantalla): una región
  * `role="status"` dice solo «escribiendo» y «lista».
  */
-export function Assistant({ conversationId, initialMessages }: { conversationId: string | null; initialMessages: ThreadMessage[] }) {
-  const router = useRouter();
+export function Assistant({
+  conversationId,
+  initialMessages,
+  onConversation,
+  onSettled,
+  onBusyChange,
+}: {
+  conversationId: string | null;
+  initialMessages: ThreadMessage[];
+  /** La conversación pasa a existir (primera respuesta) o se sabe cuál es tras un fallo: la ventana la recuerda sin volver a montar el hilo (SPEC-W-021 D-04). */
+  onConversation?: (id: string) => void;
+  /** Termina un envío (bien o mal): la ventana vuelve a leer la lista de conversaciones. */
+  onSettled?: () => void;
+  /** Para el botón minimizado: «Asistente · escribiendo…» (D-06). */
+  onBusyChange?: (busy: boolean) => void;
+}) {
   const [conversation, setConversation] = useState<string | null>(conversationId);
   const [messages, setMessages] = useState<ThreadMessage[]>(initialMessages);
   const [live, setLive] = useState<LiveReply | null>(null);
@@ -80,17 +86,14 @@ export function Assistant({ conversationId, initialMessages }: { conversationId:
   }, [busy]);
 
   useEffect(() => {
-    if (focusFieldOnMount) {
-      focusFieldOnMount = false;
-      field.current?.focus();
-    }
-  }, []);
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      abort.current?.abort(); // al irse de la pantalla se corta la lectura: la API guarda lo recibido como interrumpido
+      abort.current?.abort(); // al recargar o cambiar de conversación se corta la lectura: la API guarda lo recibido como interrumpido
     };
   }, []);
 
@@ -144,7 +147,7 @@ export function Assistant({ conversationId, initialMessages }: { conversationId:
           // El mensaje se guardó pero el asistente no respondió: se sigue en esa conversación para poder reintentar.
           target = problem.conversationId;
           setConversation(target);
-          router.refresh();
+          onConversation?.(target);
         }
         return;
       }
@@ -155,6 +158,7 @@ export function Assistant({ conversationId, initialMessages }: { conversationId:
             streamed = true;
             target = event.data.conversation_id;
             setConversation(target);
+            onConversation?.(target);
             setMessages((current) => current.map((m) => (m.id === localId ? { ...m, id: event.data.user_message_id, saved: true } : m)));
           }
           reply = applyEvent(reply, event);
@@ -181,12 +185,7 @@ export function Assistant({ conversationId, initialMessages }: { conversationId:
         setLive(null);
         setBusy(false);
         refocus.current = true;
-        if (streamed) {
-          if (conversationId === null && target !== null) {
-            focusFieldOnMount = true;
-            router.replace(`/asistente?c=${target}`);
-          } else router.refresh();
-        }
+        onSettled?.();
       }
     }
   }

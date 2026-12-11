@@ -6,7 +6,7 @@
     "name": "cuadre-agents",
     "spec_prefix": "SPEC-A"
   },
-  "updated": "2026-12-09",
+  "updated": "2026-12-11",
   "status_values": [
     "propuesta",
     "especificada",
@@ -859,6 +859,46 @@
         "por definir"
       ],
       "notes": "Could: solo si sobra tiempo tras cumplir todas las puertas de control."
+    },
+    {
+      "id": "SPEC-W-021",
+      "title": "El asistente en una ventana flotante, minimizable y presente en todos los apartados",
+      "file": "SPEC-W-021-asistente-flotante.md",
+      "status": "en-revision",
+      "priority": "should",
+      "risk": "medio",
+      "stories": [
+        "US-002"
+      ],
+      "requirements": [
+        "RF-016",
+        "RF-017",
+        "RF-018"
+      ],
+      "nfr": [
+        "NFR-07",
+        "NFR-08"
+      ],
+      "constraints": [
+        "RES-05"
+      ],
+      "adr": [
+        "0012",
+        "0013",
+        "0016"
+      ],
+      "depends_on": [
+        "SPEC-W-004"
+      ],
+      "blocked_by": [],
+      "external": [],
+      "prd_legacy_ids": [],
+      "verification": [
+        "npm --prefix frontend run lint ; npm --prefix frontend run typecheck ; npm --prefix frontend run test:unit",
+        "npm --prefix frontend run build ; npm --prefix frontend run check:bundle",
+        "npm --prefix frontend exec -- playwright test e2e/chat.spec.ts e2e/roles.spec.ts e2e/responsive.spec.ts --workers=1"
+      ],
+      "notes": "Pedida por la persona el 2026-12-11 al probar los agentes en local: el chat pasa de la pestaña /asistente (W-004 D-14) a una ventana flotante abajo a la derecha en todos los apartados del usuario, minimizable. Decisiones de la persona: historial dentro de la ventana, empieza minimizada, pantalla completa en el móvil; D-01 a D-08 confirmadas el 2026-12-11. Solo frontend: dos Route Handlers de lectura (GET /asistente/conversaciones y /{id}), AssistantDock, Assistant sin navegación, /asistente redirige a /inicio?asistente=abierto. Rama feat/w021-asistente-flotante. En revisión el 2026-12-11: lint, typecheck, 529 unitarias, build, check:bundle, E2E de Chromium (166 pasan, 1 omitida) y RLS (2.038) en verde; falta repasar Firefox y WebKit tras los dos últimos arreglos y el CI."
     }
   ]
 }

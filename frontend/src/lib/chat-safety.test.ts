@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 const ROOT = new URL("../", import.meta.url);
 const assistantFiles = readdirSync(new URL("components/assistant/", ROOT)).map((name) => `components/assistant/${name}`);
-const files = [...assistantFiles, "lib/chat.ts", "lib/chat-handler.ts", "lib/chat-api.ts", "lib/chat-actions.ts", "app/(app)/asistente/page.tsx", "app/(app)/asistente/enviar/route.ts"];
+const files = [...assistantFiles, "lib/chat.ts", "lib/chat-handler.ts", "lib/chat-read-handler.ts", "lib/assistant-dock-state.ts", "lib/chat-actions.ts", "app/(app)/asistente/page.tsx", "app/(app)/asistente/enviar/route.ts", "app/(app)/asistente/conversaciones/route.ts", "app/(app)/asistente/conversaciones/[id]/route.ts"];
 const FORBIDDEN = [/dangerouslySetInnerHTML/, /\binnerHTML\b/, /\bouterHTML\b/, /insertAdjacentHTML/, /\beval\s*\(/, /new\s+Function\s*\(/, /document\.write/, /\bMarkdown\b/i, /marked|markdown-it|remark|rehype/];
 
 for (const file of files) {

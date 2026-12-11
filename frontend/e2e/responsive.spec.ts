@@ -18,7 +18,6 @@ const SIGNED_IN_PAGES: [RoleKey, string][] = [
   ["alicia", "/mensual"],
   ["alicia", "/reporte"],
   ["alicia", "/gestor"],
-  ["alicia", "/asistente"],
   ["alicia", "/403"],
   ["gina", "/cartera"],
   ["adan", "/admin"],
@@ -126,4 +125,29 @@ test("responsive · el foco se ve al tabular: el enlace de salto aparece y los c
   expect(await signature(password), "el campo de contraseña no muestra el foco").not.toBe(resting.password);
   await tabTo(submit);
   expect(await signature(submit), "el botón no muestra el foco").not.toBe(resting.submit);
+});
+
+// SPEC-W-021 AC-10 · La ventana del asistente: a pantalla completa por debajo de 640 px y de unos 400 px en la esquina desde ahí; sin scroll horizontal.
+test("responsive · la ventana del asistente a pantalla completa en el móvil y en la esquina en el ordenador", async ({ pageAs }, testInfo) => {
+  const page = await pageAs("alicia");
+  await page.goto("/gastos");
+  await page.getByRole("button", { name: "Asistente", exact: true }).click();
+  const dock = page.getByRole("dialog", { name: "Asistente", exact: true });
+  await expect(dock).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await expectEveryFieldLabelled(page);
+  const viewport = testInfo.project.use.viewport!;
+  const box = (await dock.boundingBox())!;
+  if (viewport.width < 640) {
+    expect(Math.round(box.x)).toBe(0);
+    expect(Math.round(box.y)).toBe(0);
+    expect(Math.round(box.width)).toBe(viewport.width);
+    expect(Math.round(box.height)).toBe(viewport.height);
+  } else {
+    expect(Math.round(box.width)).toBe(400);
+    expect(Math.round(viewport.width - (box.x + box.width))).toBe(16); // a 1 rem del borde derecho
+    expect(Math.round(viewport.height - (box.y + box.height))).toBe(16); // y del de abajo
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible(); // la página de detrás sigue a la vista
+  }
+  await expect(dock.getByRole("button", { name: "Minimizar", exact: true })).toBeInViewport();
 });

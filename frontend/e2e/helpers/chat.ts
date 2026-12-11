@@ -1,8 +1,9 @@
-// Lo que comparten las pruebas del asistente (`chat.spec.ts`): marcadores para el agente de E2E, abrir la pantalla, enviar y localizar.
+// Lo que comparten las pruebas del asistente (`chat.spec.ts`): marcadores para el agente de E2E, abrir la ventana flotante (SPEC-W-021), enviar y
+// localizar.
 //
 // Los textos están escritos a mano, no importados de `src/lib/chat.ts`: son el oráculo. Si alguien cambia un texto de la aplicación, estas pruebas
-// deben avisar. Ojo con los localizadores (ver `gastos.ts`): con `cacheComponents` Next 16 deja ocultas las pantallas visitadas, y la lista de
-// conversaciones va dos veces (la columna y el `<details>` del móvil), así que lo que no sea `getByRole` pasa por `shown`.
+// deben avisar. Ojo con los localizadores (ver `gastos.ts`): con `cacheComponents` Next 16 deja ocultas las pantallas visitadas, así que lo que no
+// sea `getByRole` pasa por `shown`.
 import { randomUUID } from "node:crypto";
 
 import type { Locator, Page } from "@playwright/test";
@@ -17,6 +18,8 @@ export const INTERRUPTED_NOTE = "Respuesta interrumpida: esto es lo que llegó a
 export const UNAVAILABLE = "El servicio no está disponible ahora mismo. Inténtalo de nuevo en unos segundos.";
 export const GENERIC_ERROR = "El asistente no ha podido terminar la respuesta.";
 export const MISSING = "No encontramos esa conversación. Puedes empezar una nueva o abrir otra de la lista.";
+/** La clave de `sessionStorage` donde la ventana recuerda si está abierta y qué conversación muestra (SPEC-W-021 §5.2). */
+export const DOCK_KEY = "cuadre.asistente";
 
 /** El primer y el segundo trozo de `answer_with_citation`, por separado: el segundo no puede verse antes de tiempo. */
 export const CITATION_FIRST = "Si el cliente es una empresa de la UE con NIF-IVA válido,";
@@ -53,18 +56,23 @@ export const thread = (page: Page): Locator => page.getByRole("region", { name: 
 export const notices = (page: Page): Locator => shown(page.getByText(NOTICE, { exact: true }));
 export const alerts = (container: Locator | Page, text: string): Locator => container.getByRole("alert").filter({ hasText: text });
 
+/** La ventana flotante abierta (SPEC-W-021 D-05) y el botón que la abre cuando está minimizada. */
+export const dock = (page: Page): Locator => page.getByRole("dialog", { name: "Asistente", exact: true });
+export const launcher = (page: Page): Locator => page.getByRole("button", { name: /^Asistente( · escribiendo…)?$/ });
+
+/** Abre la ventana del asistente. Si la página aún no está en la app, entra en `/gastos` (cualquier apartado del autónomo vale: la ventana está en todos). */
 export async function openAssistant(page: Page): Promise<void> {
   await settle(page); // no se navega con una petición RSC a medias (ver `settle`)
-  await page.goto("/asistente");
-  await expect(page.getByRole("heading", { level: 1, name: "Asistente", exact: true })).toBeVisible();
+  if (!page.url().startsWith("http")) await page.goto("/gastos");
+  if (!(await dock(page).isVisible())) await launcher(page).click();
+  await expect(dock(page)).toBeVisible();
   await expect(field(page)).toBeVisible();
   await hydrated(page);
 }
 
 /**
- * Espera a que React haya hidratado el campo. El HTML del servidor ya trae el `<textarea>`, y un `fill` antes de la hidratación se pierde (React lo
- * vuelve a poner en blanco, el botón sigue desactivado: WebKit lo hacía casi siempre). Ninguna persona escribe en esa ventana. Se sabe que está
- * hidratado cuando el contador, que depende del estado de React, sigue lo que se escribe.
+ * Espera a que el campo responda a React: el contador, que depende de su estado, sigue lo que se escribe. La ventana ya solo se pinta en el navegador
+ * (no hay HTML del servidor que hidratar), pero la comprobación es barata y evita un `fill` perdido si cambia.
  */
 async function hydrated(page: Page): Promise<void> {
   await expect(async () => {
@@ -76,7 +84,8 @@ async function hydrated(page: Page): Promise<void> {
   await expect(shown(page.getByText(/^0 de 2000 caracteres/))).toBeVisible();
 }
 
-/** Recarga sin una petición RSC a medias (el `router.refresh()` que sigue a cada respuesta): Firefox y WebKit la cuentan como error de red (ver `settle`). */
+/** Recarga sin una petición RSC a medias (la de una valoración o un borrado): Firefox y WebKit la cuentan como error de red (ver `settle`). La ventana
+ * se vuelve a abrir sola con su conversación (D-02). */
 export async function reload(page: Page): Promise<void> {
   await settle(page);
   await page.waitForTimeout(500); // `networkidle` no ve una petición que Next aún no ha lanzado (precarga de un enlace, refresco): se mira otra vez
@@ -96,26 +105,32 @@ export async function finished(page: Page): Promise<void> {
   await expect(sendButton(page)).toBeVisible();
 }
 
-/** Tras el primer mensaje de una conversación nueva la dirección pasa a `?c=<uuid>`: devuelve ese id. */
-export async function conversationId(page: Page): Promise<string> {
-  await expect(page).toHaveURL(/\/asistente\?c=[0-9a-f-]{36}$/);
-  return new URL(page.url()).searchParams.get("c") ?? "";
+/** Lo que la ventana recuerda en `sessionStorage` (SPEC-W-021 §5.2). */
+export async function dockState(page: Page): Promise<{ open?: boolean; conversationId?: string | null }> {
+  return page.evaluate((key) => JSON.parse(window.sessionStorage.getItem(key) ?? "{}") as { open?: boolean; conversationId?: string | null }, DOCK_KEY);
 }
 
-/** En el móvil la lista está en un `<details>` cerrado: se abre. Desde 901 px es una columna y no hace falta. */
+/** Tras el primer mensaje de una conversación nueva la ventana la recuerda (la dirección ya no cambia): devuelve ese id. */
+export async function conversationId(page: Page): Promise<string> {
+  await expect.poll(async () => (await dockState(page)).conversationId ?? "").toMatch(/^[0-9a-f-]{36}$/);
+  return (await dockState(page)).conversationId ?? "";
+}
+
+const listToggle = (page: Page): Locator => dock(page).getByRole("button", { name: /^Conversaciones( \(\d+\))?$/ });
+
+/** Despliega la lista de conversaciones de la ventana si no lo está. */
 export async function openList(page: Page): Promise<void> {
-  const details = page.locator("details", { has: page.locator('nav[aria-label="Tus conversaciones"]') });
-  if ((await details.isVisible()) && !(await details.evaluate((element: HTMLDetailsElement) => element.open))) {
-    await details.locator("summary").click();
-  }
+  if ((await listToggle(page).getAttribute("aria-expanded")) !== "true") await listToggle(page).click();
+  await expect(listToggle(page)).toHaveAttribute("aria-expanded", "true");
 }
 
 export const conversationLink = (page: Page, tag: string): Locator =>
-  page.getByRole("navigation", { name: "Tus conversaciones" }).getByRole("link").filter({ hasText: tag });
+  dock(page).getByRole("list", { name: "Tus conversaciones" }).getByRole("button").filter({ hasText: tag });
 
-/** Abre la conversación de esta etiqueta desde la lista. */
+/** Abre la conversación de esta etiqueta desde la lista de la ventana. */
 export async function openConversation(page: Page, tag: string): Promise<void> {
   await openList(page);
   await conversationLink(page, tag).click();
-  await expect(page).toHaveURL(/\/asistente\?c=[0-9a-f-]{36}$/);
+  await expect(listToggle(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(thread(page)).toBeVisible();
 }

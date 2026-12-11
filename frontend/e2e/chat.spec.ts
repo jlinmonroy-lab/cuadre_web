@@ -1,8 +1,9 @@
-// SPEC-W-004 hito 6 · El asistente (`/asistente`) de extremo a extremo, contra `next start`, la API y el agente de E2E
+// SPEC-W-004 hito 6 y SPEC-W-021 · El asistente, desde W-021 en una ventana flotante en todos los apartados, de extremo a extremo contra `next start`, la API y el agente de E2E
 // (`backend/tests/agents/e2e_server.py`), en los seis proyectos. Cada prueba decide qué dice el agente con marcadores en su pregunta
 // (`[fixture:<nombre>]`, `[then:<nombre>]`, `[pace=<ms>]`: ver `helpers/chat.ts`).
 //
-// AC-01 a AC-07, AC-14, AC-20 y AC-22. AC-12 (roles) está en `roles.spec.ts` y el aspecto a 390 y 1.440 px en `responsive.spec.ts`.
+// W-004: AC-01 a AC-07, AC-14, AC-20 y AC-22. AC-12 (roles) está en `roles.spec.ts` y el aspecto a 390 y 1.440 px en `responsive.spec.ts`.
+// W-021: AC-02 a AC-07, AC-09 y AC-11 a AC-12 aquí; AC-01 y AC-08 en `roles.spec.ts`; AC-10 en `responsive.spec.ts`.
 //
 // SPEC-W-011 AC-24: la cadena completa con el servidor MCP (el agente de E2E llama de verdad a `/mcp` con `[tool:…]`).
 //
@@ -26,14 +27,17 @@ import {
   UNAVAILABLE,
   alerts,
   conversationId,
+  dock,
+  dockState,
+  DOCK_KEY,
   conversationLink,
   field,
   finished,
+  launcher,
   mine,
   newTag,
   notices,
   openAssistant,
-  openConversation,
   openList,
   question,
   reload,
@@ -44,14 +48,14 @@ import {
   thread,
 } from "./helpers/chat";
 import { AGENTS_KEY, WEB_URL } from "./helpers/env";
-import { expect, test } from "./helpers/fixtures";
+import { expect, settle, test } from "./helpers/fixtures";
 import { shown } from "./helpers/gastos";
 import { madridToday } from "./helpers/invoices";
 import { expectEveryFieldLabelled, expectNoHorizontalScroll } from "./helpers/layout";
 
 const useful = (reply: ReturnType<typeof replies>) => reply.getByRole("button", { name: "Útil", exact: true });
 
-/** La primera respuesta de una conversación nueva: deja la conversación creada (`?c=`) para probar lo que ocurre en la segunda sin recargar la pantalla. */
+/** La primera respuesta de una conversación nueva: deja la conversación creada para probar lo que ocurre en la segunda sin recargar la página. */
 async function startConversation(page: Page, tag: string): Promise<string> {
   await openAssistant(page);
   await send(page, question(tag, { fixture: "answer_with_citation" }));
@@ -91,7 +95,7 @@ test("asistente · la respuesta llega token a token con su fuente, se valora, si
   await expect(source).toHaveAttribute("rel", "noopener noreferrer");
   await expect(notices(page)).toHaveCount(1); // el aviso permanente, bajo el campo
   await conversationId(page);
-  await expect(field(page)).toBeFocused(); // la pantalla se vuelve a montar con `?c=`: el foco pasa a la nueva
+  await expect(field(page)).toBeFocused(); // el foco vuelve al campo al terminar (la ventana ya no navega: W-021 D-04)
 
   await useful(reply).click();
   await expect(reply.getByRole("status").filter({ hasText: "Valoración guardada." })).toBeVisible();
@@ -192,7 +196,7 @@ test("asistente · con una factura emitida el agente consulta tus datos por /mcp
   await expect(reply).toContainText(`"total_cents":${total}`); // la cifra que devolvió /mcp para esta persona
   await expect(consulting).toHaveCount(0);
   await expect(reply.getByText(NO_SOURCE_NOTE, { exact: true })).toHaveCount(0);
-  await conversationId(page); // la conversación ya existe (`?c=`): el segundo envío va a ella
+  await conversationId(page); // la conversación ya existe: el segundo envío va a ella
 
   await send(page, `Otra ${tag} [tool:resumen_mes;anio=${year};mes=${month};fallo=token]`); // el agente manda un token alterado: 401
   await finished(page);
@@ -225,22 +229,34 @@ test("asistente · «Detener» corta la respuesta: queda lo recibido como interr
   await expect(useful(replies(page).last())).toBeVisible();
 });
 
-test("asistente · salir de la pantalla con la respuesta a medias la deja interrumpida", async ({ gastosPage: page }) => {
+test("asistente · minimizar o cambiar de apartado no corta la respuesta, que se guarda completa (W-021 D-06, AC-04)", async ({ gastosPage: page }) => {
   const tag = newTag();
   await openAssistant(page);
-  await send(page, question(tag, { fixture: "answer_length", pace: 1000 }));
+  await send(page, question(tag, { fixture: "answer_length", pace: 1500 }));
   await expect(replies(page).last()).toContainText(LENGTH_FIRST);
 
-  await page.getByRole("navigation", { name: "Apartados" }).getByRole("link", { name: "Inicio", exact: true }).click();
-  await expect(page).toHaveURL(/\/inicio$/);
+  // Minimizada, la respuesta sigue llegando y el botón lo dice.
+  await page.keyboard.press("Escape");
+  await expect(dock(page)).toBeHidden();
+  await expect(launcher(page)).toHaveText("Asistente · escribiendo…");
+  await expect(launcher(page)).toBeFocused();
 
-  await expect(async () => {
-    await openAssistant(page);
-    await openConversation(page, tag);
-    await expect(alerts(replies(page).last(), INTERRUPTED_NOTE)).toBeVisible({ timeout: 3_000 });
-  }).toPass({ timeout: 20_000 });
-  await expect(replies(page).last()).toContainText(LENGTH_FIRST);
-  await expect(replies(page).last()).not.toContainText("ventas al por menor");
+  // Otro apartado: el layout no se vuelve a montar y la ventana con él.
+  await page.getByRole("navigation", { name: "Apartados" }).getByRole("link", { name: "Facturas", exact: true }).click();
+  await expect(page).toHaveURL(/\/facturas$/);
+  await launcher(page).click();
+  await expect(dock(page)).toBeVisible();
+  await expect(stopButton(page)).toBeVisible(); // sigue llegando
+  await expect(replies(page).last()).toContainText("ventas al por menor"); // el segundo trozo, escrito ya en /facturas
+  await finished(page);
+  await expect(alerts(replies(page).last(), INTERRUPTED_NOTE)).toHaveCount(0);
+
+  // Se guardó completa: al recargar, la ventana vuelve abierta con la conversación y la respuesta entera, sin marca de interrumpida.
+  // (Que recargar con una respuesta a medias la corte es lo de siempre: lo cubren «Detener» y W-004.)
+  await reload(page);
+  await expect(dock(page)).toBeVisible();
+  await expect(replies(page).last()).toContainText("ventas al por menor");
+  await expect(alerts(replies(page).last(), INTERRUPTED_NOTE)).toHaveCount(0);
 });
 
 test("asistente · un error dentro del flujo enseña un texto fijo, nunca el del agente, y la respuesta se puede valorar", async ({ gastosPage: page }) => {
@@ -289,6 +305,7 @@ test("asistente · el texto del agente se pinta como texto: ni HTML, ni Markdown
   });
   const tag = newTag();
   await openAssistant(page);
+  const title = await page.title(); // si el `onerror` del texto hostil se ejecutara, lo cambiaría
   await send(page, question(tag, { fixture: "hostile" }));
   await finished(page);
   await conversationId(page);
@@ -301,7 +318,7 @@ test("asistente · el texto del agente se pinta como texto: ni HTML, ni Markdown
   await expect(reply.getByText("<b>Título en HTML</b>", { exact: true })).toBeVisible();
   await expect(reply.locator("img, script, b, i, strong, em, code")).toHaveCount(0);
   await expect(reply.getByRole("link")).toHaveCount(0); // la cita es `http:`: se enseña, pero no es un enlace
-  await expect(page).toHaveTitle(/Asistente/); // el `onerror` no se ejecutó
+  await expect(page).toHaveTitle(title); // el `onerror` no se ejecutó
   expect(dialogs).toEqual([]);
   await expectNoHorizontalScroll(page); // la palabra de 300 caracteres sin espacios no desborda
 });
@@ -326,7 +343,9 @@ test("asistente · el contador, el límite de 2.000 caracteres y Intro como salt
   await expect(mine(page)).toHaveCount(0);
 });
 
-test("asistente · borrar una conversación pide confirmación, la quita de la lista y su dirección deja de existir", async ({ gastosPage: page }) => {
+test("asistente · borrar una conversación pide confirmación, la quita de la lista y deja de poder leerse", async ({ gastosPage: page, expectedBrowserErrors }) => {
+  // El 404 que se provoca a propósito: la ventana, al recargar, lee la conversación borrada que recordaba.
+  expectedBrowserErrors.push(/^console\.error: Failed to load resource: the server responded with a status of 404 \(Not Found\) \(en \/asistente\/conversaciones\/[0-9a-f-]{36}\)$/);
   const tag = newTag();
   const id = await startConversation(page, tag);
 
@@ -336,28 +355,40 @@ test("asistente · borrar una conversación pide confirmación, la quita de la l
   await expect(page.getByRole("button", { name: "Cancelar", exact: true })).toBeFocused(); // por defecto, la opción segura
   await page.getByRole("button", { name: "Cancelar", exact: true }).click();
   await expect(confirmation).toHaveCount(0);
-  await expect(page).toHaveURL(/\/asistente\?c=[0-9a-f-]{36}$/);
   await expect(replies(page)).toHaveCount(1);
 
   await page.getByRole("button", { name: "Borrar conversación", exact: true }).click();
   await page.getByRole("button", { name: "Sí, borrar", exact: true }).click();
-  await expect(page).toHaveURL(/\/asistente$/);
   await expect(shown(page.getByText(EMPTY_THREAD, { exact: true }))).toBeVisible();
+  await expect.poll(async () => (await dockState(page)).conversationId).toBeNull(); // la ventana queda en una conversación nueva
   await openList(page);
   await expect(conversationLink(page, tag)).toHaveCount(0);
 
-  await page.goto(`/asistente?c=${id}`);
-  await expect(shown(page.getByText(MISSING, { exact: true }))).toBeVisible();
+  expect(await readConversation(page, id)).toBe(404);
+  // Si la ventana recordaba una conversación que ya no existe, al recargar empieza una nueva sin error (D-02).
+  await page.evaluate(([key, gone]) => window.sessionStorage.setItem(key, JSON.stringify({ open: true, conversationId: gone })), [DOCK_KEY, id] as const);
+  await reload(page);
+  await expect(dock(page)).toBeVisible();
+  await expect(shown(page.getByText(EMPTY_THREAD, { exact: true }))).toBeVisible();
+  await expect(shown(page.getByText(MISSING, { exact: true }))).toHaveCount(0);
 });
+
+/**
+ * `GET /asistente/conversaciones/{id}` con la sesión de esa página y la cabecera que pone el navegador en una petición del mismo origen: el código
+ * HTTP. Por `page.request` y no con un `fetch` en la página, para que el 404 esperado no quede en su consola.
+ */
+async function readConversation(page: Page, id: string): Promise<number> {
+  const response = await page.request.get(`/asistente/conversaciones/${id}`, { headers: { "sec-fetch-site": "same-origin" } });
+  return response.status();
+}
 
 test("asistente · la conversación de una cuenta no se ve ni se abre desde otra", async ({ gastosPage: page, pageAs }) => {
   const tag = newTag();
   const id = await startConversation(page, tag);
 
   const other = await pageAs("alicia");
-  await other.goto(`/asistente?c=${id}`);
-  await expect(other.getByRole("heading", { level: 1, name: "Asistente", exact: true })).toBeVisible();
-  await expect(shown(other.getByText(MISSING, { exact: true }))).toBeVisible();
+  expect(await readConversation(other, id)).toBe(404); // igual que si no existiera
+  await openAssistant(other);
   await expect(mine(other)).toHaveCount(0);
   await openList(other);
   await expect(conversationLink(other, tag)).toHaveCount(0);
@@ -469,4 +500,38 @@ test("asistente · pantalla vacía: campo con etiqueta y contador, foco visible,
   await expect(field(page)).toBeFocused();
   const ring = await field(page).evaluate((element) => getComputedStyle(element).boxShadow);
   expect(ring, "el campo enfocado debe verse (anillo de foco)").not.toBe("none");
+});
+
+test("asistente · la ventana empieza minimizada, se abre con el foco en el campo, Escape la minimiza y devuelve el foco, y se recuerda al navegar (W-021 AC-02, AC-05)", async ({ pageAs }) => {
+  const page = await pageAs("alicia");
+  await page.goto("/clientes");
+  await expect(dock(page)).toBeHidden(); // primera visita de la sesión: minimizada
+  await expect(launcher(page)).toHaveText("Asistente");
+  await expect(launcher(page)).toHaveAttribute("aria-expanded", "false");
+
+  await launcher(page).click();
+  await expect(dock(page)).toBeVisible();
+  await expect(field(page)).toBeFocused();
+  await expect(launcher(page)).toHaveCount(0); // abierta, se minimiza desde su cabecera
+
+  // Abierta se queda abierta al cambiar de apartado y al recargar (sessionStorage de esta pestaña).
+  // Por la dirección: a 390 px la ventana abierta ocupa la pantalla y tapa el menú (la navegación con el menú la cubre la prueba de D-06).
+  await settle(page);
+  await page.goto("/trimestres");
+  await expect(dock(page)).toBeVisible();
+  await reload(page);
+  await expect(dock(page)).toBeVisible();
+  expect(await dockState(page)).toEqual({ open: true, conversationId: null });
+
+  await field(page).focus();
+  await page.keyboard.press("Escape");
+  await expect(dock(page)).toBeHidden();
+  await expect(launcher(page)).toBeFocused();
+
+  await launcher(page).click();
+  await dock(page).getByRole("button", { name: "Minimizar", exact: true }).click();
+  await expect(dock(page)).toBeHidden();
+  await expect(launcher(page)).toBeFocused();
+  await reload(page);
+  await expect(dock(page)).toBeHidden(); // minimizada también se recuerda
 });

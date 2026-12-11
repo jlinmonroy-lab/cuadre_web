@@ -1,15 +1,13 @@
 "use client";
 
 import { Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { deleteConversation } from "@/lib/chat-actions";
 
 /** «Borrar conversación» en dos pasos y sin `confirm()` del navegador. Borra los mensajes y las valoraciones y no se puede deshacer. */
-export function DeleteConversation({ conversationId }: { conversationId: string }) {
-  const router = useRouter();
+export function DeleteConversation({ conversationId, onDeleted }: { conversationId: string; onDeleted: () => void }) {
   const questionId = useId();
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +46,7 @@ export function DeleteConversation({ conversationId }: { conversationId: string 
                 setError(result.message ?? "No se ha podido borrar.");
                 return;
               }
-              router.replace("/asistente");
+              onDeleted();
             })
           }
         >

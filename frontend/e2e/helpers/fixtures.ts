@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
-import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
+import { test as base, expect, type BrowserContext, type Page, type Request } from "@playwright/test";
 
 import { ClientsApi, type ListedClient } from "./clients";
 import { API_URL, AUTH_DIR, FIRST_PASSWORD, GUS, PEOPLE, SEED_PASSWORD, type RoleKey } from "./env";
@@ -67,14 +67,36 @@ export function withoutFailedResponses(problem: string): string {
 }
 
 /**
+ * El router de Next.js 16 (con `cacheComponents` y `partialPrefetching`) precarga con la cabecera `Next-Router-Prefetch`, y el servidor
+ * contesta 404 cuando un segmento no se puede precargar: `/login` lee `searchParams` dentro de un `Suspense`. Es el protocolo, no un fallo:
+ * después la navegación pide la página de verdad y llega. Chromium y WebKit escriben ese 404 como «Failed to load resource», y era el 404
+ * intermitente de `auth.spec.ts` al cerrar sesión (SPEC-W-009, W-012 y W-016 B.7 y B.11). Se descarta solo ese mensaje y solo si su
+ * recurso es una respuesta 404 a una petición con esa cabecera; un 404 sin ella, otro estado u otro mensaje siguen contando
+ * (`browser-errors.spec.ts` fija los dos lados).
+ */
+const PREFETCH_HEADER = "next-router-prefetch";
+
+/**
+ * Si la petición, o alguna de la que viene por redirección, lleva la cabecera de precarga. Se lee con `headers()`, que es síncrono (con
+ * `allHeaders()` la lectura de los errores podía llegar antes); Chromium no la repite en el salto redirigido, pero sí en el original.
+ */
+function isPrefetch(request: Request | null): boolean {
+  for (let current = request; current; current = current.redirectedFrom()) if (PREFETCH_HEADER in current.headers()) return true;
+  return false;
+}
+
+/**
  * Vigila al navegador: devuelve una función que da los errores vistos hasta ahora, un `console.error` o una excepción de página (p. ej. un
- * error de hidratación) salvo la precarga RSC cancelada de arriba. Las pruebas fallan si no está vacía.
+ * error de hidratación) salvo la precarga RSC cancelada y el 404 de una precarga del router de arriba. Las pruebas fallan si no está vacía.
  */
 export function watchBrowserErrors(page: Page): () => string[] {
-  const problems: string[] = [];
+  const problems: { text: string; url: string }[] = [];
   const failed: string[] = [];
+  const prefetchNotFound = new Set<string>();
   page.on("response", (response) => {
-    if (response.status() >= 400) failed.push(failedResponse(response.status(), response.url()));
+    if (response.status() < 400) return;
+    failed.push(failedResponse(response.status(), response.url()));
+    if (response.status() === 404 && isPrefetch(response.request())) prefetchNotFound.add(response.url());
   });
   page.on("console", async (message) => {
     if (message.type() !== "error") return;
@@ -94,12 +116,19 @@ export function watchBrowserErrors(page: Page): () => string[] {
       text = described.join(" ");
     }
     // Un «Failed to load resource» no dice qué recurso era: se añade la ruta (sin query ni dominio) para poder diagnosticarlo en el CI.
-    problems.push(`console.error: ${text}${locationOf(message.location().url)}`);
+    const { url } = message.location();
+    problems.push({ text: `console.error: ${text}${locationOf(url)}`, url });
   });
-  page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
+  page.on("pageerror", (error) => problems.push({ text: `pageerror: ${error.message}`, url: "" }));
   const webkit = page.context().browser()?.browserType().name() === "webkit";
+  // Se filtra al leer: el `console.error` de un recurso puede llegar antes que el evento de su respuesta.
+  const prefetchMiss = ({ text, url }: { text: string; url: string }) => text.includes(FAILED_TO_LOAD) && prefetchNotFound.has(url);
   return () =>
-    (webkit ? problems.filter((problem) => !CANCELLED_PREFETCH.test(problem)) : problems).map((problem) => withFailedResponses(problem, failed));
+    problems
+      .filter((problem) => !prefetchMiss(problem))
+      .map((problem) => problem.text)
+      .filter((problem) => !(webkit && CANCELLED_PREFETCH.test(problem)))
+      .map((problem) => withFailedResponses(problem, failed));
 }
 
 /**

@@ -454,5 +454,39 @@ Se anota aquí quién la pasó, cuándo, con qué combinación y qué encontró;
   - **Motivo:** el trabajo tardó 35, 39, 39 y más de 40 minutos en los cuatro últimos CI.
   - **Tope:** 60 es el máximo que permite la guarda `test_every_job_has_a_timeout_and_every_run_step_declares_its_shell` de `backend/tests/rules/test_ci_workflow.py`. Si vuelve a acercarse, la salida es repartir pruebas entre trabajos, no subir más.
   - «Accesibilidad y Lighthouse» se queda en 40, porque tarda unos 8 minutos.
-- **Resultado del CI:** pendiente. Se anota aquí cuando termine.
+- **Resultado del CI** (run 48745545941, commit 0ecf9ab):
+  - El E2E tardó 34,7 minutos, dentro del límite.
+  - 1.434 pruebas pasan, 39 se omiten (las de siempre), 1 falla y 1 pasa al reintentar.
+  - Las dos son `auth.spec.ts:204`, «cerrar sesión…», en chromium-1440 y webkit-1440, con `404 /login?_rsc`: el intermitente de B.7, ya con la lista de respuestas. Se resuelve en B.11.
+  - Los otros cinco trabajos, en verde.
+
+### B.11 El 404 de B.7 era una precarga del router · 2026-12-11
+
+- **Decisión de la persona:** arreglarlo aquí, en B.11, y no en una spec aparte.
+- **En local** (build de producción, Supabase en marcha):
+  - La prueba repetida 30 veces (15 en chromium-1440 y 15 en webkit-1440): pasan todas, no se reproduce.
+  - En la traza, cuando sale bien, el navegador nunca pide `/login?_rsc`: la respuesta de la acción `logout` ya trae `/login` (`x-action-redirect: /login;push`).
+- **Cómo contesta el servidor a `/login`** según las cabeceras del router de Next.js 16.4 (con `cacheComponents` y `partialPrefetching`):
+
+  | Petición | Respuesta |
+  |---|---|
+  | Navegación (`RSC: 1`) | 200 |
+  | Árbol de rutas (`Next-Router-Segment-Prefetch: /_tree`) | 200 |
+  | Precarga sin segmento (`Next-Router-Prefetch: 1`) | **404** |
+
+  - Es el protocolo de precarga, no un fallo: la navegación pide después la página de verdad y llega. La prueba del CI llegó a `/login` y la cookie desapareció; solo falló el vigilante de la consola.
+  - La prueba nueva reproduce en local el mensaje exacto del CI: «Failed to load resource: … 404 … (en /login; respuestas con error: 404 /login?_rsc)».
+- **Arreglo** (`e2e/helpers/fixtures.ts`, `watchBrowserErrors`):
+  - Deja de contar un «Failed to load resource» solo si su recurso es una respuesta 404 a una petición con `Next-Router-Prefetch`. Basta con que lleve la cabecera la petición o una de su cadena de redirecciones.
+  - Cuenta, igual que antes, un 404 sin esa cabecera, cualquier otro estado y cualquier otro mensaje.
+  - La cabecera se lee con `headers()`, que es síncrono. Con `allHeaders()` la lectura de los errores podía llegar antes que la cabecera. Además, Chromium no repite la cabecera en el salto redirigido, por eso se mira la cadena.
+- **Pruebas** (`browser-errors.spec.ts`, dos nuevas):
+  - «el 404 con que Next contesta a una precarga del router no cuenta»: un `fetch` de `/login?_rsc=…` con `RSC` y `Next-Router-Prefetch`;
+  - «un 404 RSC que no es una precarga sigue contando»: `/no-existe-e2e?_rsc=…` con `RSC`.
+  - Pasan en Chromium y WebKit. Firefox no escribe esos 404 en la consola y se omiten, como la prueba de la imagen.
+- **Mutaciones** (las dos detectadas en chromium-1440 y webkit-1440):
+  - Sin el filtro, falla la primera.
+  - Con el filtro ensanchado a cualquier 404 con `?_rsc`, falla la segunda.
+- **Sin cambios en el resto:** `auth.spec.ts`, `chat.spec.ts` (incluidos sus errores esperados) y `responsive.spec.ts` en chromium-1440 y webkit-1440: 131 pasan y 1 se omite (la de siempre).
+- **Límite:** no he visto las cabeceras exactas de la petición del CI. Que era una precarga lo confirma el siguiente CI, si el 404 deja de tumbar `auth.spec.ts`.
 

@@ -42,6 +42,11 @@ const sizes = [
 
 const REUSE = Boolean(process.env.E2E_REUSE_SERVER);
 
+// SPEC-W-016 D-08: los flujos clave, el barrido de anchos y Lighthouse corren en su propio trabajo de CI («Accesibilidad y Lighthouse») con
+// `playwright.a11y.config.ts` (o PW_SUITE=a11y). Con esta configuración sola (`test:e2e`) esas tres specs no se recogen.
+const A11Y_SPECS = /(flujos-clave|anchos|lighthouse)\.spec\.ts$/;
+const A11Y_SUITE = process.env.PW_SUITE === "a11y" || process.argv.some((arg) => arg.includes("playwright.a11y.config"));
+
 export default defineConfig({
   testDir: "./e2e",
   outputDir: "test-results",
@@ -65,7 +70,12 @@ export default defineConfig({
     ...sizes.map((size) => ({
       name: `${name}-${size.name}`,
       dependencies: [`setup-${name}`],
-      testIgnore: name === "chromium" && size.name === "1440" ? [/auth\.setup\.ts/] : [/auth\.setup\.ts/, /bundle\.spec\.ts/],
+      ...(A11Y_SUITE ? { testMatch: A11Y_SPECS } : {}),
+      testIgnore: [
+        /auth\.setup\.ts/,
+        ...(name === "chromium" && size.name === "1440" ? [] : [/bundle\.spec\.ts/]),
+        ...(A11Y_SUITE ? [] : [A11Y_SPECS]),
+      ],
       use: { ...device, viewport: size.viewport },
     })),
   ]),

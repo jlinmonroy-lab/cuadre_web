@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
-import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
+import { test as base, expect, type BrowserContext, type Page, type Request } from "@playwright/test";
 
 import { ClientsApi, type ListedClient } from "./clients";
 import { API_URL, AUTH_DIR, FIRST_PASSWORD, GUS, PEOPLE, SEED_PASSWORD, type RoleKey } from "./env";
@@ -31,11 +31,73 @@ function locationOf(url: string): string {
 }
 
 /**
+ * `<estado> <ruta>` de una respuesta con error, sin dominio y sin query: una query puede llevar un `code=`, un token o una firma, que no
+ * van al registro. Solo se dice si la había (`?…`) y si era una precarga RSC (`?_rsc`).
+ */
+function failedResponse(status: number, url: string): string {
+  try {
+    const { pathname, searchParams, search } = new URL(url);
+    return `${status} ${pathname}${searchParams.has("_rsc") ? "?_rsc" : search ? "?…" : ""}`;
+  } catch {
+    return `${status} ?`;
+  }
+}
+
+const FAILED_TO_LOAD = "Failed to load resource";
+
+/**
+ * Añade a un «Failed to load resource» las respuestas con error vistas en la prueba. `(en …)` ya da la ruta del recurso (no la página),
+ * pero no si era una petición RSC (`?_rsc`) o la página entera, que es lo que falta para entender el 404 intermitente de `auth.spec.ts`
+ * en `/login` y en `/` (SPEC-W-009, W-012 y W-016 B.6).
+ */
+function withFailedResponses(problem: string, failed: string[]): string {
+  if (!problem.includes(FAILED_TO_LOAD) || failed.length === 0) return problem;
+  const list = `${FAILED_RESPONSES}${[...new Set(failed)].join(", ")}`;
+  return problem.endsWith(")") && problem.includes(" (en ") ? `${problem.slice(0, -1)}; ${list})` : `${problem} (${list})`;
+}
+
+const FAILED_RESPONSES = "respuestas con error: ";
+
+/**
+ * El texto de un error sin la lista que añade `withFailedResponses`. Los errores esperados (`expectedBrowserErrors`) se comparan con él:
+ * el diagnóstico no debe cambiar qué cuenta como error (el 503 a propósito de `chat.spec.ts` dejó de casar al añadirlo, W-016 B.7).
+ */
+export function withoutFailedResponses(problem: string): string {
+  return problem.replace(new RegExp(`; ${FAILED_RESPONSES}[^)]*\\)$`), ")").replace(new RegExp(` \\(${FAILED_RESPONSES}[^)]*\\)$`), "");
+}
+
+/**
+ * El router de Next.js 16 (con `cacheComponents` y `partialPrefetching`) precarga con la cabecera `Next-Router-Prefetch`, y el servidor
+ * contesta 404 cuando un segmento no se puede precargar: `/login` lee `searchParams` dentro de un `Suspense`. Es el protocolo, no un fallo:
+ * después la navegación pide la página de verdad y llega. Chromium y WebKit escriben ese 404 como «Failed to load resource», y era el 404
+ * intermitente de `auth.spec.ts` al cerrar sesión (SPEC-W-009, W-012 y W-016 B.7 y B.11). Se descarta solo ese mensaje y solo si su
+ * recurso es una respuesta 404 a una petición con esa cabecera; un 404 sin ella, otro estado u otro mensaje siguen contando
+ * (`browser-errors.spec.ts` fija los dos lados).
+ */
+const PREFETCH_HEADER = "next-router-prefetch";
+
+/**
+ * Si la petición, o alguna de la que viene por redirección, lleva la cabecera de precarga. Se lee con `headers()`, que es síncrono (con
+ * `allHeaders()` la lectura de los errores podía llegar antes); Chromium no la repite en el salto redirigido, pero sí en el original.
+ */
+function isPrefetch(request: Request | null): boolean {
+  for (let current = request; current; current = current.redirectedFrom()) if (PREFETCH_HEADER in current.headers()) return true;
+  return false;
+}
+
+/**
  * Vigila al navegador: devuelve una función que da los errores vistos hasta ahora, un `console.error` o una excepción de página (p. ej. un
- * error de hidratación) salvo la precarga RSC cancelada de arriba. Las pruebas fallan si no está vacía.
+ * error de hidratación) salvo la precarga RSC cancelada y el 404 de una precarga del router de arriba. Las pruebas fallan si no está vacía.
  */
 export function watchBrowserErrors(page: Page): () => string[] {
-  const problems: string[] = [];
+  const problems: { text: string; url: string }[] = [];
+  const failed: string[] = [];
+  const prefetchNotFound = new Set<string>();
+  page.on("response", (response) => {
+    if (response.status() < 400) return;
+    failed.push(failedResponse(response.status(), response.url()));
+    if (response.status() === 404 && isPrefetch(response.request())) prefetchNotFound.add(response.url());
+  });
   page.on("console", async (message) => {
     if (message.type() !== "error") return;
     // Firefox y WebKit escriben «JSHandle@object» cuando se registra un objeto (p. ej. un `Error`): se lee su texto para poder diagnosticarlo en el CI.
@@ -54,11 +116,19 @@ export function watchBrowserErrors(page: Page): () => string[] {
       text = described.join(" ");
     }
     // Un «Failed to load resource» no dice qué recurso era: se añade la ruta (sin query ni dominio) para poder diagnosticarlo en el CI.
-    problems.push(`console.error: ${text}${locationOf(message.location().url)}`);
+    const { url } = message.location();
+    problems.push({ text: `console.error: ${text}${locationOf(url)}`, url });
   });
-  page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
+  page.on("pageerror", (error) => problems.push({ text: `pageerror: ${error.message}`, url: "" }));
   const webkit = page.context().browser()?.browserType().name() === "webkit";
-  return () => (webkit ? problems.filter((problem) => !CANCELLED_PREFETCH.test(problem)) : [...problems]);
+  // Se filtra al leer: el `console.error` de un recurso puede llegar antes que el evento de su respuesta.
+  const prefetchMiss = ({ text, url }: { text: string; url: string }) => text.includes(FAILED_TO_LOAD) && prefetchNotFound.has(url);
+  return () =>
+    problems
+      .filter((problem) => !prefetchMiss(problem))
+      .map((problem) => problem.text)
+      .filter((problem) => !(webkit && CANCELLED_PREFETCH.test(problem)))
+      .map((problem) => withFailedResponses(problem, failed));
 }
 
 /**
@@ -103,7 +173,8 @@ type Fixtures = {
   /**
    * Errores de navegador que ESTA prueba provoca a propósito (p. ej. un 503 que el agente de E2E devuelve para probar «Reintentar»: Chromium lo
    * apunta como `console.error`). `gastosPage` los descarta al final; cualquier otro sigue haciendo fallar la prueba. Cada patrón se compara con
-   * el texto completo que registra `watchBrowserErrors` y debe ser lo bastante concreto para no esconder otra cosa.
+   * el texto completo que registra `watchBrowserErrors`, sin la lista de respuestas con error (`withoutFailedResponses`), y debe ser lo bastante
+   * concreto para no esconder otra cosa.
    */
   expectedBrowserErrors: RegExp[];
   /** Página con la sesión de `gastosUser` (misma cuenta durante todo el worker; mismo viewport y motor que el proyecto). */
@@ -174,7 +245,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     const errors = watchBrowserErrors(page);
     await use(page);
     await settle(page);
-    const found = errors().filter((problem) => !expectedBrowserErrors.some((expected) => expected.test(problem))); // lo que provoque el cierre no cuenta
+    const found = errors().filter((problem) => !expectedBrowserErrors.some((expected) => expected.test(withoutFailedResponses(problem)))); // lo que provoque el cierre no cuenta
     await closeQuietly(context);
     expect(found, "el navegador registró errores").toEqual([]);
   },

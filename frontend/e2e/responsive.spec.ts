@@ -1,31 +1,21 @@
 // AC-14 · Interfaz adaptable y accesible, en los seis proyectos (Chromium, Firefox y WebKit; 390 y 1.440 px).
-import { PEOPLE, type RoleKey } from "./helpers/env";
-import { expect, test } from "./helpers/fixtures";
+// SPEC-W-016 AC-05: además, axe-core (WCAG 2.1 A y AA) en cada página, sin infracciones (helpers/a11y.ts).
+// SPEC-W-016 AC-06 y AC-07: también `/restablecer` y las páginas de detalle, y las etiquetas en las páginas con sesión.
+import { randomUUID } from "node:crypto";
+
+import type { Page } from "@playwright/test";
+
+import { expectNoAxeViolations } from "./helpers/a11y";
+import { AdminApi } from "./helpers/admin";
+import { API_URL, PEOPLE } from "./helpers/env";
+import { pngFile, uniqueName } from "./helpers/files";
+import { expect, settle, test } from "./helpers/fixtures";
+import { READING_TIMEOUT, text, uploadAndOpen } from "./helpers/gastos";
+import { madridToday } from "./helpers/invoices";
 import { expectEveryFieldLabelled, expectNoHorizontalScroll } from "./helpers/layout";
-
-const NAV_BREAKPOINT = 901; // la barra lateral aparece desde 901 px; por debajo, barra superior (docs/cuadre-interfaz.html)
-
-const ANONYMOUS_PAGES = ["/login", "/registro", "/recuperar"];
-const SIGNED_IN_PAGES: [RoleKey, string][] = [
-  ["alicia", "/inicio"],
-  ["alicia", "/gastos"],
-  ["alicia", "/gastos/nuevo"],
-  ["alicia", "/perfil"],
-  ["alicia", "/clientes"],
-  ["alicia", "/facturas"],
-  ["alicia", "/trimestres"],
-  ["alicia", "/trimestres?model=130"],
-  ["alicia", "/mensual"],
-  ["alicia", "/reporte"],
-  ["alicia", "/gestor"],
-  ["alicia", "/asistente"],
-  ["alicia", "/403"],
-  ["gina", "/cartera"],
-  ["adan", "/admin"],
-  ["adan", "/admin/cuentas"],
-  ["adan", "/admin/conocimiento"],
-  ["adan", "/admin/conocimiento/nuevo"],
-];
+import { waitForLink } from "./helpers/mailpit";
+import { ANONYMOUS_PAGES, expectShellInPlace, NAV_BREAKPOINT, SIGNED_IN_PAGES } from "./helpers/pages";
+import { signUpAndConfirm, uniqueEmail } from "./helpers/session";
 
 for (const path of ANONYMOUS_PAGES) {
   test(`responsive · ${path} sin sesión: sin scroll horizontal y con todos los campos etiquetados`, async ({ page }) => {
@@ -33,37 +23,101 @@ for (const path of ANONYMOUS_PAGES) {
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expectNoHorizontalScroll(page);
     await expectEveryFieldLabelled(page);
+    await expectNoAxeViolations(page);
   });
 }
 
 for (const [role, path] of SIGNED_IN_PAGES) {
-  test(`responsive · ${path} como ${role}: sin scroll horizontal y con la barra en su sitio`, async ({ pageAs }, testInfo) => {
+  test(`responsive · ${path} como ${role}: sin scroll horizontal, con la barra en su sitio y todos los campos etiquetados`, async ({ pageAs }, testInfo) => {
     const page = await pageAs(role);
     await page.goto(path);
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await expectNoHorizontalScroll(page);
-
-    const width = testInfo.project.use.viewport!.width;
-    const aside = page.getByRole("complementary");
-    const main = page.getByRole("main");
-    const asideBox = (await aside.boundingBox())!;
-    const mainBox = (await main.boundingBox())!;
-
-    if (width < NAV_BREAKPOINT) {
-      // Barra superior: ocupa todo el ancho, está arriba y el contenido va debajo.
-      expect(asideBox.y).toBeLessThanOrEqual(1);
-      expect(Math.round(asideBox.width)).toBe(width);
-      expect(mainBox.y).toBeGreaterThanOrEqual(asideBox.y + asideBox.height - 1);
-    } else {
-      // Barra lateral de 232 px; el contenido a su derecha.
-      expect(Math.round(asideBox.width)).toBe(232);
-      expect(mainBox.x).toBeGreaterThanOrEqual(asideBox.x + asideBox.width - 1);
-    }
-
-    // «Cerrar sesión» siempre a la vista (en el prototipo se ocultaba en móvil; la spec exige poder cerrar sesión).
-    await expect(page.getByRole("button", { name: "Cerrar sesión" })).toBeInViewport();
+    await expectPageReady(page, testInfo.project.use.viewport!.width);
   });
 }
+
+/** Lo que se exige a cada página con sesión: título, sin scroll horizontal, la barra en su sitio, etiquetas (SPEC-W-016 AC-07) y axe (AC-05). */
+async function expectPageReady(page: Page, width: number): Promise<void> {
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await expectShellInPlace(page, width);
+  await expectEveryFieldLabelled(page);
+  await expectNoAxeViolations(page);
+}
+
+// --- SPEC-W-016 AC-06 · Las páginas que faltaban, con datos sembrados en cada prueba ------------------------------------------------------------
+
+test("responsive · /facturas/[id]: el detalle de una factura emitida", async ({ gastosPage: page, biller }, testInfo) => {
+  const issued = await biller.invoices.issue({ client_id: biller.clients.national.id, concept: `Detalle ${randomUUID().slice(0, 8)}`, base_cents: 12_345 });
+  await page.goto(`/facturas/${issued.id}`);
+  await expect(page.getByRole("heading", { level: 1, name: new RegExp(issued.display_number) })).toBeVisible();
+  await expectPageReady(page, testInfo.project.use.viewport!.width);
+});
+
+test("responsive · /gastos/registrados/[id]: el detalle de un gasto registrado", async ({ gastosPage: page, ledger }, testInfo) => {
+  const concept = `Gasto de detalle ${randomUUID().slice(0, 8)}`;
+  const expense = await ledger.create(concept, madridToday(), 4_321);
+  await page.goto(`/gastos/registrados/${expense.id}`);
+  await expect(page.getByRole("heading", { level: 1, name: concept })).toBeVisible();
+  await expectPageReady(page, testInfo.project.use.viewport!.width);
+});
+
+test("responsive · /gastos/[id]: la revisión de un documento leído", async ({ gastosPage: page }, testInfo) => {
+  await uploadAndOpen(page, pngFile(uniqueName("detalle-revision", "png"), "fixture:invoice_ok"));
+  await expect(text(page, "Lectura completa")).toBeVisible({ timeout: READING_TIMEOUT });
+  await expectPageReady(page, testInfo.project.use.viewport!.width);
+});
+
+test("responsive · /cartera/[ownerId] y su factura: la ficha que ve el gestor", async ({ pageAs, gastosUser, biller, gestor }, testInfo) => {
+  const issued = await biller.invoices.issue({ client_id: biller.clients.national.id, concept: `Ficha ${randomUUID().slice(0, 8)}`, base_cents: 23_456 });
+  await gestor.owner.invite(PEOPLE.gina.email);
+  const ownerId = await gestor.gina.acceptFrom(gastosUser.name);
+  const gina = await pageAs("gina");
+  const width = testInfo.project.use.viewport!.width;
+
+  await gina.goto(`/cartera/${ownerId}`);
+  await expect(gina.getByRole("heading", { level: 1, name: gastosUser.name })).toBeVisible();
+  await expectPageReady(gina, width);
+
+  await gina.goto(`/cartera/${ownerId}/facturas/${issued.id}`);
+  await expect(gina.getByRole("heading", { level: 1, name: new RegExp(issued.display_number) })).toBeVisible();
+  await expectPageReady(gina, width);
+  await settle(gina);
+});
+
+test("responsive · /admin/conocimiento/[id]: un borrador de la base de conocimiento", async ({ pageAs, request }, testInfo) => {
+  const tag = `E2E-W016-${randomUUID().slice(0, 8)}`;
+  const admin = new AdminApi(request, API_URL);
+  try {
+    const draft = await admin.createDraft({ kind: "app_help", title: `${tag} borrador de detalle`, body: "Texto sintético de prueba." });
+    const page = await pageAs("adan");
+    await page.goto(`/admin/conocimiento/${draft.id}`);
+    await expectPageReady(page, testInfo.project.use.viewport!.width);
+  } finally {
+    await admin.cleanup(tag);
+  }
+});
+
+test("responsive · /restablecer: con el enlace del correo, el formulario; sin él, la página a la que lleva", async ({ page, browserName }) => {
+  await page.goto("/restablecer");
+  await expect(page).toHaveURL("/recuperar?aviso=enlace");
+  await expectNoHorizontalScroll(page);
+  await expectEveryFieldLabelled(page);
+  await expectNoAxeViolations(page, { label: "/recuperar?aviso=enlace" });
+
+  const email = uniqueEmail(`${browserName}-w016`);
+  await signUpAndConfirm(page, { name: "Restablece E2E", email });
+  await page.context().clearCookies();
+  await page.goto("/recuperar");
+  await page.getByLabel("Correo electrónico").fill(email);
+  await page.getByRole("button", { name: "Enviar enlace" }).click();
+  await expect(page.getByRole("status")).toBeVisible();
+  await page.goto((await waitForLink(email, "recovery")).toString());
+  await expect(page).toHaveURL("/restablecer");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Elige una contraseña nueva");
+  await expectNoHorizontalScroll(page);
+  await expectEveryFieldLabelled(page);
+  await expectNoAxeViolations(page);
+});
 
 test("responsive · la navegación del autónomo se desplaza dentro de la barra a 390 px y va en columna a 1.440 px", async ({ pageAs }, testInfo) => {
   const page = await pageAs("alicia");

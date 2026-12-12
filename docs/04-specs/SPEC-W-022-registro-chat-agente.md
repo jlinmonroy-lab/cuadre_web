@@ -2,7 +2,7 @@
 tipo: spec
 id: SPEC-W-022
 titulo: El registro agents_chat marca ok las respuestas que llegaron completas
-estado: en-revision
+estado: hecha
 prioridad: should
 riesgo: bajo
 historias: [US-002]
@@ -80,3 +80,8 @@ pytest backend/tests/rls -m rls -q
 - Las dos pruebas nuevas (AC-01 y AC-02) fallaban antes del cambio con `cancelled` y `terminal` nulo.
 - Después: `ruff` en verde, 860 pruebas de `agents` y `chat` y 2.038 de RLS, en local.
 - Pendiente: el CI. No se ha repetido la prueba con el servicio real, que llama a la API de Claude y tiene coste.
+
+### Cierre · 2026-12-12
+
+- CI de GitHub en verde en las seis comprobaciones sobre c986173 (run 49018482611) y PR #7 fusionada en main (368d42a) por la persona el 2026-12-12.
+- No se ha repetido la prueba con el servicio real de agentes, que tiene coste.

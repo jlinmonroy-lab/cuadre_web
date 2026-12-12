@@ -2,7 +2,7 @@
 tipo: spec
 id: SPEC-W-021
 titulo: El asistente en una ventana flotante, minimizable y presente en todos los apartados
-estado: en-revision
+estado: hecha
 prioridad: should
 riesgo: medio
 historias: [US-002]
@@ -201,3 +201,8 @@ pytest backend/tests/rls -m rls -q   # no cambia nada del esquema; definición d
 - En verde: lint, typecheck, 529 unitarias, `build`, `check:bundle`, `ruff`, RLS 2.038, reglas 144, y agentes y chat.
 - E2E de `chat`, `roles` y `responsive` con 1 worker: Chromium y Firefox a 390 y 1.440 px y WebKit a 390 px sin fallos. Las 88 de `webkit-1440` no llegaron a ejecutarse: el proceso de Playwright no arrancaba por falta de memoria (`3221225794`) y el sistema detuvo la pasada.
 - Pendiente: `webkit-1440`, `test:a11y`, `test:lighthouse` y el CI.
+
+### Cierre · 2026-12-12
+
+- CI de GitHub en verde en las seis comprobaciones sobre c986173 (run 49018482611) y PR #7 fusionada en main (368d42a) por la persona el 2026-12-12.
+- El CI cubre lo que no se pudo pasar en local: WebKit a 1.440 px, los flujos clave, los anchos intermedios y Lighthouse.

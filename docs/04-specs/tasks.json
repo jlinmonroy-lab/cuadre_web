@@ -868,7 +868,7 @@
       "id": "SPEC-W-021",
       "title": "El asistente en una ventana flotante, minimizable y presente en todos los apartados",
       "file": "SPEC-W-021-asistente-flotante.md",
-      "status": "en-revision",
+      "status": "hecha",
       "priority": "should",
       "risk": "medio",
       "stories": [
@@ -902,13 +902,13 @@
         "npm --prefix frontend run build ; npm --prefix frontend run check:bundle",
         "npm --prefix frontend exec -- playwright test e2e/chat.spec.ts e2e/roles.spec.ts e2e/responsive.spec.ts --workers=1"
       ],
-      "notes": "Pedida por la persona el 2026-12-11 al probar los agentes en local: el chat pasa de la pestaña /asistente (W-004 D-14) a una ventana flotante abajo a la derecha en todos los apartados del usuario, minimizable. Decisiones de la persona: historial dentro de la ventana, empieza minimizada, pantalla completa en el móvil; D-01 a D-08 confirmadas el 2026-12-11. Solo frontend: dos Route Handlers de lectura (GET /asistente/conversaciones y /{id}), AssistantDock, Assistant sin navegación, /asistente redirige a /inicio?asistente=abierto. Rama feat/w021-asistente-flotante. En revisión el 2026-12-11: lint, typecheck, 529 unitarias, build, check:bundle, E2E de Chromium (166 pasan, 1 omitida) y RLS (2.038) en verde; falta repasar Firefox y WebKit tras los dos últimos arreglos y el CI. El 2026-12-12 se fusionó main y se adaptó a SPEC-W-016; E2E de chat, roles y responsive sin fallos en Chromium, Firefox y WebKit a 390 px; faltan webkit-1440 (sin memoria), test:a11y, test:lighthouse y el CI."
+      "notes": "Pedida por la persona el 2026-12-11 al probar los agentes en local: el chat pasa de la pestaña /asistente (W-004 D-14) a una ventana flotante abajo a la derecha en todos los apartados del usuario, minimizable. Decisiones de la persona: historial dentro de la ventana, empieza minimizada, pantalla completa en el móvil; D-01 a D-08 confirmadas el 2026-12-11. Solo frontend: dos Route Handlers de lectura (GET /asistente/conversaciones y /{id}), AssistantDock, Assistant sin navegación, /asistente redirige a /inicio?asistente=abierto. Rama feat/w021-asistente-flotante. En revisión el 2026-12-11: lint, typecheck, 529 unitarias, build, check:bundle, E2E de Chromium (166 pasan, 1 omitida) y RLS (2.038) en verde; falta repasar Firefox y WebKit tras los dos últimos arreglos y el CI. El 2026-12-12 se fusionó main y se adaptó a SPEC-W-016; E2E de chat, roles y responsive sin fallos en Chromium, Firefox y WebKit a 390 px; faltan webkit-1440 (sin memoria), test:a11y, test:lighthouse y el CI. Hecha el 2026-12-12: CI de GitHub en verde en las seis comprobaciones sobre c986173 (run 49018482611) y PR #7 fusionada en main (368d42a) por la persona el 2026-12-12."
     },
     {
       "id": "SPEC-W-022",
       "title": "El registro agents_chat marca ok las respuestas que llegaron completas",
       "file": "docs/04-specs/SPEC-W-022-registro-chat-agente.md",
-      "status": "en-revision",
+      "status": "hecha",
       "priority": "should",
       "risk": "bajo",
       "stories": [
@@ -934,7 +934,7 @@
         "pytest backend/tests/agents backend/tests/chat -q",
         "pytest backend/tests/rls -m rls -q"
       ],
-      "notes": "Fallo visto al probar el servicio real el 2026-12-11: una respuesta completa salía como cancelled porque el cliente anotaba el frame terminal después del yield y cuadre.chat cierra el generador ahí. Arreglado el 2026-12-12 en cuadre/agents/http.py con dos pruebas nuevas; agents y chat 860 y RLS 2038 en verde en local. Falta el CI."
+      "notes": "Fallo visto al probar el servicio real el 2026-12-11: una respuesta completa salía como cancelled porque el cliente anotaba el frame terminal después del yield y cuadre.chat cierra el generador ahí. Arreglado el 2026-12-12 en cuadre/agents/http.py con dos pruebas nuevas; agents y chat 860 y RLS 2038 en verde en local. Falta el CI. Hecha el 2026-12-12: CI de GitHub en verde en las seis comprobaciones sobre c986173 (run 49018482611) y PR #7 fusionada en main (368d42a) por la persona el 2026-12-12."
     }
   ]
 }

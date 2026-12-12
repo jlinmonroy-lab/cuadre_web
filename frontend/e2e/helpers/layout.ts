@@ -10,10 +10,20 @@ export async function expectNoHorizontalScroll(page: Page): Promise<void> {
   expect(scrollWidth, "la anchura del documento no puede superar la de la ventana").toBeLessThanOrEqual(innerWidth);
 }
 
-/** Todo campo de formulario visible tiene una etiqueta asociada. */
+/**
+ * Todo campo de formulario tiene una etiqueta asociada: la de `labels`, un `<label for>` con su id o un `<label>` que lo contiene (la misma definición
+ * de HTML). No se confía solo en `labels`: WebKit la devolvió vacía de vez en cuando con el `<label for>` en su sitio (SPEC-W-016 B.3).
+ */
 export async function expectEveryFieldLabelled(page: Page): Promise<void> {
-  const unlabelled = await page
-    .locator("input:not([type=hidden]), select, textarea")
-    .evaluateAll((fields) => fields.filter((field) => !(field as HTMLInputElement).labels?.length).map((field) => field.id || field.getAttribute("name")));
+  const unlabelled = await page.locator("input:not([type=hidden]), select, textarea").evaluateAll((fields) =>
+    fields
+      .filter((field) => {
+        const control = field as HTMLInputElement;
+        if (control.labels?.length) return false;
+        if (control.id && document.querySelector(`label[for="${CSS.escape(control.id)}"]`)) return false;
+        return control.closest("label") === null;
+      })
+      .map((field) => field.id || field.getAttribute("name")),
+  );
   expect(unlabelled, "campos sin etiqueta asociada").toEqual([]);
 }

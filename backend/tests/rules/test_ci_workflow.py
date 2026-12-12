@@ -26,6 +26,7 @@ EXPECTED_JOBS = {
     "backend": "Backend: API y reglas",
     "frontend": "Frontend: calidad y build",
     "e2e": "E2E: Playwright",
+    "a11y": "Accesibilidad y Lighthouse",  # SPEC-W-016, D-08
 }
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 PINNED_LINE = re.compile(r"uses:\s*\S+@[0-9a-f]{40}\s+#\s*v\d+(\.\d+)*\s*$")
@@ -108,9 +109,13 @@ def test_nothing_in_the_ci_can_fail_silently() -> None:
     for job_id, job in load(WORKFLOW)["jobs"].items():
         assert not job.get("continue-on-error"), job_id
     conditional = [(origin, step["if"]) for origin, step in all_steps() if "if" in step]
-    assert conditional == [(f"{WORKFLOW.name}:e2e", "failure()")], (
-        "solo se condiciona la subida del informe de Playwright"
-    )
+    assert conditional == [
+        (f"{WORKFLOW.name}:e2e", "failure()"),
+        (f"{WORKFLOW.name}:a11y", "always()"),
+        (f"{WORKFLOW.name}:a11y", "failure()"),
+    ], "solo se condiciona la subida de informes: Playwright si falla y Lighthouse siempre (SPEC-W-016)"
+    uploads = [step.get("uses", "") for _, step in all_steps() if "if" in step]
+    assert all(use.startswith("actions/upload-artifact@") for use in uploads), uploads
 
 
 def test_the_gate_is_not_filtered_by_paths_or_branches_of_prs() -> None:

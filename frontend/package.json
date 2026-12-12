@@ -12,6 +12,8 @@
     "gen:api": "node scripts/gen-api.mjs",
     "check:bundle": "node scripts/check-bundle.mjs",
     "test:e2e": "playwright test",
+    "test:a11y": "playwright test -c playwright.a11y.config.ts e2e/flujos-clave.spec.ts e2e/anchos.spec.ts",
+    "test:lighthouse": "playwright test -c playwright.a11y.config.ts e2e/lighthouse.spec.ts --project=chromium-1440",
     "e2e:install": "playwright install chromium firefox webkit"
   },
   "dependencies": {
@@ -28,6 +30,7 @@
     "server-only": "0.0.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.64.1",
     "@tailwindcss/turbopack": "4.3.4",
     "@types/node": "24.19.2",
@@ -35,6 +38,7 @@
     "@types/react-dom": "19.3.0",
     "eslint": "10.14.0",
     "eslint-config-next": "16.4.5",
+    "lighthouse": "13.8.0",
     "openapi-typescript": "7.13.0",
     "shadcn": "4.23.0",
     "tailwindcss": "4.3.4",

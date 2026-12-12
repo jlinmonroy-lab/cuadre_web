@@ -42,8 +42,10 @@ function reducer(state: State, action: Action): State {
   }
 }
 
+// El foco del `input` oculto se ve en su etiqueta-botón. `outline-solid` hace falta porque `buttonVariants` lleva `outline-none`, que en Tailwind v4
+// deja el estilo del contorno en `none` aunque se le dé grosor y color (SPEC-W-016 B.3).
 const PICKER_FOCUS =
-  "cursor-pointer peer-focus-visible/file:outline-2 peer-focus-visible/file:outline-offset-2 peer-focus-visible/file:outline-action peer-focus-visible/camera:outline-2 peer-focus-visible/camera:outline-offset-2 peer-focus-visible/camera:outline-action";
+  "cursor-pointer peer-focus-visible/file:outline-solid peer-focus-visible/file:outline-2 peer-focus-visible/file:outline-offset-2 peer-focus-visible/file:outline-action peer-focus-visible/camera:outline-solid peer-focus-visible/camera:outline-2 peer-focus-visible/camera:outline-offset-2 peer-focus-visible/camera:outline-action";
 
 /** Zona de subida: archivos y cámara, con una fila por archivo (cada uno recorre reservar → subir → leer por su cuenta). */
 export function UploadPanel() {

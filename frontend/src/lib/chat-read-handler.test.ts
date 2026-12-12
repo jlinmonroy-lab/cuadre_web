@@ -109,7 +109,7 @@ test("la API que rechaza el token es «session»; cualquier otro fallo es un 503
     assert.equal(((await unauthorized.json()) as { code: string }).code, "session");
 
     for (const upstream of [
-      () => json(500, { detail: "traza interna: psycopg.OperationalError" }),
+      () => json(500, { detail: "traza interna: OperationalError de la base de datos" }),
       () => json(403, { detail: "forbidden: rol gestor" }),
       () => new Response("<html>proxy</html>", { status: 200, headers: { "content-type": "text/html" } }),
       () => json(200, ["no", "es", "un", "objeto"]),

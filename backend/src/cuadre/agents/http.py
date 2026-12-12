@@ -393,6 +393,8 @@ class HttpAgentsClient:
             stats.status = error.http_status if error.http_status is not None else stats.status
             raise
         finally:
+            if outcome == "cancelled" and stats.terminal is not None:
+                outcome = "ok"  # el flujo llegó entero; cerrarlo en el frame terminal no es un corte
             self._chat_logged(request_id, attempt, started, stats, outcome)
 
     async def _chat_attempt(
@@ -479,11 +481,13 @@ class HttpAgentsClient:
                     stats.frames += 1
                     if stats.first_frame_ms is None:
                         stats.first_frame_ms = (self._clock_ns() - started) // 1_000_000
-                    yield frame
-                    if is_terminal(frame):
+                    terminal = is_terminal(frame)
+                    if terminal:  # antes del `yield`: quien consume puede cerrar el generador ahí mismo (SPEC-W-022)
                         stats.terminal = frame.root.event
                         if frame.root.event == "done":
                             stats.trace_id = frame.root.data.trace_id[:200]  # type: ignore[union-attr]
+                    yield frame
+                    if terminal:
                         return  # lo que viniera después de `done` o `error` se ignora; la conexión se cierra al salir
                 if chunk is None:
                     # El flujo se cerró sin `done` ni `error`: una respuesta a medias no es una respuesta.

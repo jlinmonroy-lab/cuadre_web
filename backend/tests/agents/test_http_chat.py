@@ -597,6 +597,32 @@ def test_closing_the_generator_early_closes_the_connection_to_the_agent(server: 
     assert wait_until(lambda: server.client_gone >= 1), "el servidor siguió escribiendo: la conexión no se cerró"
     (record,) = [r for r in records if r.getMessage() == "agents_chat"]
     assert record.__dict__["outcome"] == "cancelled" and record.__dict__["frames"] == 1
+    assert record.__dict__["terminal"] is None  # SPEC-W-022 AC-03
+
+
+@pytest.mark.parametrize(
+    ("name", "terminal", "trace_id"),
+    [("answer_with_citation", "done", "trc_synthetic_0101"), ("error_tool", "error", None)],
+)
+def test_closing_the_generator_at_the_terminal_frame_still_logs_a_complete_stream(
+    server: ScriptedServer, name: str, terminal: str, trace_id: str | None
+) -> None:
+    """SPEC-W-022 AC-01 y AC-02: `cuadre.chat` deja de leer en `done` o `error` y cierra el generador; eso no es un corte."""
+    server.serve(sse(name))
+
+    async def leave_at_the_terminal_frame() -> None:
+        frames = stream(client(server))
+        async for frame in frames:
+            if frame.root.event == terminal:
+                break
+        await frames.aclose()
+
+    with captured_logs("cuadre.agents") as records:
+        asyncio.run(leave_at_the_terminal_frame())
+    (record,) = [r for r in records if r.getMessage() == "agents_chat"]
+    fields = record.__dict__
+    assert (fields["outcome"], fields["terminal"], fields["agent_trace_id"]) == ("ok", terminal, trace_id)
+    assert record.levelname == "INFO"
 
 
 def test_cancelling_the_task_that_reads_closes_the_connection_too(server: ScriptedServer) -> None:

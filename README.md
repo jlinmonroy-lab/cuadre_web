@@ -119,7 +119,7 @@ cuenta por la API y necesitan `frontend/.env.local` (lo crea `npm run env:local`
 
 ## Integración continua
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) repite en un runner limpio (Ubuntu) la secuencia de comprobaciones de la spec (§8.2) en cinco
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) repite en un runner limpio (Ubuntu) la secuencia de comprobaciones de la spec (§8.2) en seis
 trabajos independientes y en paralelo:
 
 | Trabajo | Qué comprueba | Pila de Supabase |
@@ -129,6 +129,7 @@ trabajos independientes y en paralelo:
 | Backend: API y reglas | `pytest backend/tests -m "not rls"` | sí |
 | Frontend: calidad y build | lint, typecheck, pruebas unitarias, cliente generado, build y búsqueda de fugas | no |
 | E2E: Playwright | Chromium, Firefox y WebKit a 390 y 1.440 px contra `next start` | sí |
+| Accesibilidad y Lighthouse | flujos clave y anchos intermedios con axe-core en los tres motores; Lighthouse (accesibilidad y buenas prácticas ≥ 90) | sí |
 
 - Sin secretos de repositorio: la pila de Supabase es efímera y sus claves se generan en cada ejecución (`npm run env:local -- --ci` las enmascara en el registro).
 - En el CI **un test omitido hace fallar la sesión**: una clave que falte no puede convertir la puerta RLS en un falso verde.
@@ -141,7 +142,7 @@ de runner, sobre todo por el E2E de tres motores: en un repositorio privado de c
 secuencia completa de la spec se puede repetir en local (apartado «Comprobaciones»), que es lo que cada spec anota como verificación.
 
 Protege `main` (*Settings* → *Rules* → *Rulesets*): exige pull request y marca como comprobación obligatoria **`RLS (NFR-06)`** (NFR-06 como puerta de
-despliegue, ADR-0010). Recomendadas: los otros cuatro trabajos.
+despliegue, ADR-0010). Recomendadas: los otros cinco trabajos.
 
 ## Reglas que no se negocian
 

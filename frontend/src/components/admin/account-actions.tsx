@@ -79,7 +79,7 @@ export function AccountActions({ account }: { account: Pick<Account, "id" | "ema
         <form
           action={roleAction}
           role="group"
-          aria-label={`Cambiar el rol de ${account.email}`}
+          aria-label={`Cambiar rol de ${account.email}`}
           onKeyDown={onEscape("role")}
           className="grid gap-2 rounded-md border border-rule-strong bg-paper p-3"
         >
@@ -144,7 +144,7 @@ export function AccountActions({ account }: { account: Pick<Account, "id" | "ema
         </form>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button ref={roleButton} type="button" variant="outline" size="sm" aria-label={`Cambiar el rol de ${account.email}`} onClick={() => setMode("role")}>
+          <Button ref={roleButton} type="button" variant="outline" size="sm" aria-label={`Cambiar rol de ${account.email}`} onClick={() => setMode("role")}>
             Cambiar rol
           </Button>
           <Button

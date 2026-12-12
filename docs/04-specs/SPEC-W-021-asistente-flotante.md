@@ -193,3 +193,11 @@ pytest backend/tests/rls -m rls -q   # no cambia nada del esquema; definición d
   - E2E de Chromium en verde (pasada 5);
   - `pytest backend/tests/rls -m rls`: 2.038 pasan.
 - **Pendiente para «hecha»:** volver a pasar en Firefox y WebKit los dos arreglos de la app (su última pasada completa, la 3, fue anterior a ellos) y el CI.
+
+### Adaptación a SPEC-W-016 · 2026-12-12
+
+- Al fusionar `main`: `/asistente` sale de `e2e/helpers/pages.ts` (redirige) y la ventana abierta pasa por axe en `responsive.spec.ts`.
+- `chat-read-handler.test.ts` nombraba `psycopg` en un dato de prueba y `test_frontend_scope` lo rechaza.
+- En verde: lint, typecheck, 529 unitarias, `build`, `check:bundle`, `ruff`, RLS 2.038, reglas 144, y agentes y chat.
+- E2E de `chat`, `roles` y `responsive` con 1 worker: Chromium y Firefox a 390 y 1.440 px y WebKit a 390 px sin fallos. Las 88 de `webkit-1440` no llegaron a ejecutarse: el proceso de Playwright no arrancaba por falta de memoria (`3221225794`) y el sistema detuvo la pasada.
+- Pendiente: `webkit-1440`, `test:a11y`, `test:lighthouse` y el CI.

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { AssistantDockLoader } from "@/components/assistant/assistant-dock-loader";
 import { NavLinks } from "@/components/nav-links";
 import { Button } from "@/components/ui/button";
 import { logout } from "@/lib/auth-actions";
@@ -40,9 +41,12 @@ export function AppShell({ me, children }: { me: Me; children: ReactNode }) {
           </form>
         </div>
       </aside>
-      <main id="main" tabIndex={-1} className="mx-0 w-full max-w-[1240px] min-w-0 px-4 pt-6 pb-12 nav:px-12 nav:pt-8">
+      {/* Con el asistente, margen inferior para que su botón no tape lo último de la página (SPEC-W-021 D-05). */}
+      <main id="main" tabIndex={-1} className={`mx-0 w-full max-w-[1240px] min-w-0 px-4 pt-6 nav:px-12 nav:pt-8 ${me.role === "usuario" ? "pb-28" : "pb-12"}`}>
         {children}
       </main>
+      {/* SPEC-W-021 D-01: solo el autónomo tiene asistente (W-004 D-01). */}
+      {me.role === "usuario" ? <AssistantDockLoader /> : null}
     </div>
   );
 }

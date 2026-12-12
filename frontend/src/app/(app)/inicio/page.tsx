@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 
+import { OpenAssistantButton } from "@/components/assistant/open-assistant-button";
 import { Portada } from "@/components/portada";
 import { CompleteProfileNotice } from "@/components/profile/complete-profile-notice";
 import { getProfileForNotice } from "@/lib/profile-api";
@@ -25,9 +25,7 @@ export default async function InicioPage() {
       />
       <p className="mt-6 text-ink-soft">
         ¿Dudas sobre Cuadre o sobre tus impuestos?{" "}
-        <Link href="/asistente" className="font-semibold text-action underline underline-offset-2 hover:text-action-hover">
-          Pregunta al asistente
-        </Link>
+        <OpenAssistantButton />
         .
       </p>
     </>

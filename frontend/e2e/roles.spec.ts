@@ -1,4 +1,6 @@
 // AC-02 · Cada rol aterriza en su portada, con su navegación; las portadas ajenas llevan a /403.
+import type { Page } from "@playwright/test";
+
 import { PEOPLE, ROLE_KEYS, SEED_PASSWORD, type RoleKey } from "./helpers/env";
 import { expect, settle, test } from "./helpers/fixtures";
 import { expectNavigation, login } from "./helpers/session";
@@ -215,7 +217,7 @@ for (const role of ["gina", "adan"] as const) {
 
 // SPEC-W-010 AC-21 · «Mi gestor» es solo del autónomo y «Cartera» solo del gestor: el otro rol no ve el apartado ajeno y sus rutas (también la ficha de un
 // autónomo) lo llevan a /403.
-test("Mi gestor · el autónomo lo ve activo en el menú, tras Trimestres y antes de Asistente y Perfil, y llega a su pantalla", async ({ pageAs }) => {
+test("Mi gestor · el autónomo lo ve activo en el menú, tras Trimestres y antes de Perfil, y llega a su pantalla", async ({ pageAs }) => {
   const page = await pageAs("alicia");
   await page.goto(PEOPLE.alicia.home);
   const nav = page.getByRole("navigation", { name: "Apartados" });
@@ -224,8 +226,7 @@ test("Mi gestor · el autónomo lo ve activo en el menú, tras Trimestres y ante
   const labels = await nav.getByRole("listitem").allInnerTexts();
   const trimestres = labels.findIndex((label) => label.startsWith("Trimestres"));
   expect(labels[trimestres + 1]).toBe("Mi gestor");
-  expect(labels[trimestres + 2]).toBe("Asistente");
-  expect(labels[trimestres + 3]).toBe("Perfil");
+  expect(labels[trimestres + 2]).toBe("Perfil");
   await expect(nav.getByText("Cartera", { exact: true })).toHaveCount(0);
   await nav.getByRole("link", { name: "Mi gestor" }).click();
   await expect(page).toHaveURL("/gestor");
@@ -233,21 +234,40 @@ test("Mi gestor · el autónomo lo ve activo en el menú, tras Trimestres y ante
   await expect(nav.getByRole("link", { name: "Mi gestor" })).toHaveAttribute("aria-current", "page");
 });
 
-// SPEC-W-004 AC-12 · «Asistente» es solo del autónomo: activo en el menú, entre «Mi gestor» y «Perfil»; el gestor y el administrador no lo ven y /asistente los lleva
-// a /403.
-test("Asistente · el autónomo lo ve activo en el menú, entre Mi gestor y Perfil, y llega a su pantalla", async ({ pageAs }) => {
+// SPEC-W-004 AC-12 y SPEC-W-021 AC-01 y AC-08 · El asistente es solo del autónomo y ya no es un apartado: una ventana flotante en todos sus apartados.
+// /asistente (también con `?c=`) lleva a la portada con la ventana abierta; al gestor y al administrador, a /403.
+const assistantLauncher = (page: Page) => page.getByRole("button", { name: /^Asistente( · escribiendo…)?$/ });
+const assistantDock = (page: Page) => page.getByRole("dialog", { name: "Asistente", exact: true });
+
+test("Asistente · el autónomo no lo tiene en el menú: tiene el botón abajo a la derecha en todos sus apartados", async ({ pageAs }) => {
+  const page = await pageAs("alicia");
+  for (const path of [PEOPLE.alicia.home, "/gastos", "/facturas", "/perfil"]) {
+    await settle(page);
+    await page.goto(path);
+    await expect(page.getByRole("navigation", { name: "Apartados" }).getByText("Asistente", { exact: true })).toHaveCount(0);
+    await expect(assistantLauncher(page)).toBeVisible();
+    const box = (await assistantLauncher(page).boundingBox())!;
+    const viewport = page.viewportSize()!;
+    expect(box.x + box.width).toBeGreaterThan(viewport.width - 40); // a la derecha
+    expect(box.y + box.height).toBeGreaterThan(viewport.height - 40); // abajo
+  }
+});
+
+for (const path of ["/asistente", "/asistente?c=0b0d0a2e-7a66-4c6f-9b0e-1d3a5c7e9f11"]) {
+  test(`Asistente · ${path} lleva al autónomo a la portada con la ventana abierta y sin el parámetro`, async ({ pageAs }) => {
+    const page = await pageAs("alicia");
+    await page.goto(path);
+    await expect(page).toHaveURL(/\/inicio$/);
+    await expect(assistantDock(page)).toBeVisible();
+  });
+}
+
+test("Asistente · «Pregunta al asistente» de la portada abre la ventana sin navegar", async ({ pageAs }) => {
   const page = await pageAs("alicia");
   await page.goto(PEOPLE.alicia.home);
-  const nav = page.getByRole("navigation", { name: "Apartados" });
-  await expect(nav.getByRole("link", { name: "Perfil" })).toBeAttached(); // `allInnerTexts()` no espera
-  const labels = await nav.getByRole("listitem").allInnerTexts();
-  const gestor = labels.findIndex((label) => label.startsWith("Mi gestor"));
-  expect(labels[gestor + 1]).toBe("Asistente");
-  expect(labels[gestor + 2]).toBe("Perfil");
-  await nav.getByRole("link", { name: "Asistente" }).click();
-  await expect(page).toHaveURL("/asistente");
-  await expect(page.getByRole("heading", { level: 1, name: "Asistente" })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Asistente" })).toHaveAttribute("aria-current", "page");
+  await page.getByRole("link", { name: "Pregunta al asistente", exact: true }).click();
+  await expect(assistantDock(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/inicio$/);
 });
 
 for (const role of ["gina", "adan"] as const) {
@@ -255,6 +275,7 @@ for (const role of ["gina", "adan"] as const) {
     const page = await pageAs(role);
     await page.goto(PEOPLE[role].home);
     await expect(page.getByRole("navigation", { name: "Apartados" }).getByText("Asistente", { exact: true })).toHaveCount(0);
+    await expect(assistantLauncher(page)).toHaveCount(0); // ni la ventana (W-021 AC-01)
     await settle(page);
     await page.goto("/asistente");
     await expect(page).toHaveURL("/403");
